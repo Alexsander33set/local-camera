@@ -1,0 +1,17 @@
+{
+  "host": "192.168.0.100",
+  "username": "admin",
+  "password": "CHANGE_ME",
+  "rtsp_port": 554,
+  "main_path": "/onvif1",
+  "sub_path": "/onvif2",
+  "ptz_enabled": true,
+  "onvif_port": 5000,
+  "ptz_path": "/onvif/deviceio_service",
+  "profile": "IPCProfilesToken1",
+  "step_seconds": 0.8,
+  "firmware": "Não informado",
+  "panel_port": 1985,
+  "video_port": 1984,
+  "webrtc_port": 8555
+}
