@@ -1,0 +1,17 @@
+[
+  "abrir-camera",
+  "app.js",
+  "control_server.py",
+  "index.html",
+  "settings.py",
+  "style.css",
+  "web/LICENSE-go2rtc",
+  "web/index.html",
+  "web/player.css",
+  "web/player.html",
+  "web/player.js",
+  "web/stream.html",
+  "web/video-rtc-stable.js",
+  "web/video-rtc.js",
+  "web/video-stream.js"
+]

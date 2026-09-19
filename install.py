@@ -6,9 +6,12 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import subprocess
 import sys
+import tempfile
+
+if sys.version_info < (3, 10):
+    raise SystemExit("Python 3.10 ou superior é necessário. Consulte README.md.")
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -42,11 +45,27 @@ def build_go2rtc(config, destination):
     ])
 
 
-def install(config, destination, binary=None, desktop=True):
+def install(config, destination, binary=None, desktop=True, autostart=None):
     config = validate(config)
-    destination = destination.expanduser().resolve()
+    destination = destination.expanduser().absolute()
+    if destination.is_symlink():
+        raise ValueError('Installation directory must not be a symlink.')
+    destination = destination.resolve()
     if destination == ROOT or ROOT in destination.parents:
         raise ValueError('Install outside the Git checkout to keep credentials separate.')
+    if destination.exists() and any(destination.iterdir()):
+        if not all((destination/name).is_file() for name in ('settings.json', 'abrir-camera', 'go2rtc.yaml')):
+            raise ValueError('Destination is not an existing camera-local installation; choose an empty directory.')
+    if desktop or autostart:
+        desktop_entry(destination)  # Validate before downloading or modifying anything.
+    for relative in json.loads((ROOT/'runtime-files.json').read_text()):
+        if Path(relative).is_absolute() or '..' in Path(relative).parts:
+            raise ValueError('Invalid runtime manifest path.')
+        for parent in (destination/relative).parents:
+            if parent == destination:
+                break
+            if parent.is_symlink():
+                raise ValueError('Installation subdirectories must not be symlinks.')
     machine = platform.machine()
     if machine not in ASSETS:
         raise ValueError('Supported Linux architectures: x86_64 and aarch64.')
@@ -61,36 +80,77 @@ def install(config, destination, binary=None, desktop=True):
             data = response.read()
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError('go2rtc SHA-256 mismatch; installation aborted.')
-    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-    destination.chmod(0o700)
-    if (destination/'settings.json').exists() and (destination/'abrir-camera').exists():
-        subprocess.run([sys.executable, str(destination/'abrir-camera'), '--stop'], check=True, timeout=10)
+    # Build the entire payload before stopping the existing installation.
+    destination.parent.mkdir(parents=True, exist_ok=True)
     origins = {'__VIDEO_ORIGIN__': f'http://127.0.0.1:{config["video_port"]}',
                '__PANEL_ORIGIN__': f'http://127.0.0.1:{config["panel_port"]}'}
-    for source in (ROOT/'camera_local').rglob('*'):
-        if not source.is_file() or '__pycache__' in source.parts or source.suffix == '.pyc':
-            continue
-        target = destination / source.relative_to(ROOT/'camera_local')
-        target.parent.mkdir(parents=True, exist_ok=True)
-        text = source.read_text()
-        for marker, value in origins.items():
-            text = text.replace(marker, value)
-        target.write_text(text)
-    write(destination/'settings.json', config)
-    configfile = destination/'go2rtc.yaml'
-    fd = os.open(configfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, 'w') as stream:
-        stream.write(build_go2rtc(config, destination))
-    (destination/'go2rtc').write_bytes(data)
-    (destination/'go2rtc').chmod(0o755)
-    (destination/'abrir-camera').chmod(0o755)
+    manifest = json.loads((ROOT/'runtime-files.json').read_text())
+    with tempfile.TemporaryDirectory(prefix='.camera-local-stage-', dir=destination.parent) as tmp:
+        stage = Path(tmp)
+        for relative in manifest:
+            source = ROOT/'camera_local'/relative
+            target = stage/relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            text = source.read_text()
+            for marker, value in origins.items():
+                text = text.replace(marker, value)
+            if relative == 'abrir-camera':
+                # Use the interpreter validated during installation, even without shell PATH customizations.
+                text = '#!' + sys.executable + '\n' + text.split('\n', 1)[1]
+            target.write_text(text)
+        write(stage/'settings.json', config)
+        write_private(stage/'go2rtc.yaml', build_go2rtc(config, destination))
+        (stage/'go2rtc').write_bytes(data)
+        (stage/'go2rtc').chmod(0o755)
+        (stage/'abrir-camera').chmod(0o755)
+        if (destination/'abrir-camera').exists():
+            subprocess.run([sys.executable, str(destination/'abrir-camera'), '--stop'], check=True, timeout=20)
+        destination.mkdir(exist_ok=True, mode=0o700)
+        destination.chmod(0o700)
+        # Rename individual files atomically: never truncate a running executable.
+        for source in sorted(stage.rglob('*')):
+            if source.is_file():
+                target = destination/source.relative_to(stage)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.parent.is_symlink():
+                    raise ValueError('Installation subdirectories must not be symlinks.')
+                os.replace(source, target)
     if desktop:
         applications = Path(os.environ.get('XDG_DATA_HOME', Path.home()/'.local/share'))/'applications'
         applications.mkdir(parents=True, exist_ok=True)
-        executable = str(destination/'abrir-camera').replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%')
-        (applications/'camera-local.desktop').write_text('[Desktop Entry]\nType=Application\nName=Câmera local\nComment=Vídeo e controles locais da câmera\nExec="'+executable+'"\nIcon=camera-video\nTerminal=false\nCategories=AudioVideo;Video;\n')
+        write_private(applications/'camera-local.desktop', desktop_entry(destination))
+    if autostart is not None:
+        entry = Path(os.environ.get('XDG_CONFIG_HOME', Path.home()/'.config'))/'autostart/camera-local.desktop'
+        if autostart:
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            write_private(entry, desktop_entry(destination, background=True))
+        else:
+            entry.unlink(missing_ok=True)
     return destination
+
+
+def write_private(path, text):
+    # A temporary sibling avoids following an existing file symlink.
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def desktop_entry(destination, background=False):
+    executable = str(destination/'abrir-camera')
+    if any(ord(c) < 32 for c in executable) or '=' in executable:
+        raise ValueError('Desktop installation path must not contain control characters or =.')
+    # Exec quoting is decoded after desktop string escaping (freedesktop spec).
+    executable = ''.join('\\' + c if c in '\\"`$' else c for c in executable)
+    executable = executable.replace('\\', '\\\\').replace('%', '%%')
+    command = '"' + executable + '"' + (' --serve-only' if background else '')
+    return ('[Desktop Entry]\nType=Application\nName=Câmera local\n'
+            'Comment=Vídeo e controles locais da câmera\nExec=' + command +
+            '\nIcon=camera-video\nTerminal=false\nCategories=AudioVideo;Video;\n')
 
 
 def main():
@@ -101,6 +161,9 @@ def main():
     parser.add_argument('--install-dir', type=Path, default=Path(os.environ.get('XDG_DATA_HOME', Path.home()/'.local/share'))/'camera-local')
     parser.add_argument('--go2rtc', type=Path, help='Use a local binary; the pinned SHA-256 is still verified')
     parser.add_argument('--no-desktop', action='store_true')
+    startup = parser.add_mutually_exclusive_group()
+    startup.add_argument('--autostart', dest='autostart', action='store_true', default=None, help='Start services at graphical login; bookmarks then work')
+    startup.add_argument('--no-autostart', dest='autostart', action='store_false', help='Disable start at graphical login')
     args = parser.parse_args()
     os.umask(0o077)
     if args.config:
@@ -114,12 +177,12 @@ def main():
         config['username'] = input('Usuário RTSP [admin]: ').strip() or 'admin'
         config['password'] = getpass.getpass('Senha RTSP/NVR (não será exibida): ')
         config['ptz_enabled'] = input('Habilitar o perfil de movimento Yoosee? [s/N]: ').strip().lower() == 's'
-    destination = install(config, args.install_dir, args.go2rtc, not args.no_desktop)
+    destination = install(config, args.install_dir, args.go2rtc, not args.no_desktop, args.autostart)
     print(f'Instalado em {destination}\nAbra “Câmera local” no menu de aplicativos ou execute:\n{destination / "abrir-camera"}')
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError, EOFError) as exc:
         raise SystemExit(str(exc)) from None

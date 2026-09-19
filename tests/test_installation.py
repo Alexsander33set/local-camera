@@ -1,0 +1,81 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_core import config, ROOT
+import install
+
+
+class InstallationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.binary = self.base/'fixture'
+        self.binary.write_bytes(b'fixture')
+        self.target = self.base/'runtime'
+        for mock in (
+            patch('platform.machine', return_value='test'),
+            patch.dict(install.ASSETS, {'test': ('fixture', hashlib.sha256(b'fixture').hexdigest())}),
+            patch.dict(os.environ, {'XDG_DATA_HOME': str(self.base/'data'), 'XDG_CONFIG_HOME': str(self.base/'config')}),
+        ):
+            mock.start(); self.addCleanup(mock.stop)
+
+    def install(self, **options):
+        return install.install(config(), self.target, self.binary, **options)
+
+    def test_refuses_unrelated_destination_and_symlink(self):
+        self.target.mkdir(); (self.target/'valuable').write_text('keep')
+        with self.assertRaises(ValueError): self.install()
+        self.assertEqual((self.target/'valuable').read_text(), 'keep')
+        alias = self.base/'alias'; alias.symlink_to(self.target)
+        with self.assertRaises(ValueError): install.install(config(), alias, self.binary)
+
+    def test_manifest_covers_tracked_runtime_only(self):
+        manifest = json.loads((ROOT/'runtime-files.json').read_text())
+        self.assertIn('web/video-rtc-stable.js', manifest)
+        for name in manifest:
+            self.assertTrue((ROOT/'camera_local'/name).is_file())
+            self.assertNotIn(Path(name).suffix, ('.json', '.yaml', '.log', '.pid'))
+        self.assertNotIn('go2rtc', manifest)
+
+    def test_update_preserves_config_and_autostart_then_disables(self):
+        self.install(autostart=True)
+        startup = self.base/'config/autostart/camera-local.desktop'
+        self.assertIn('--serve-only', startup.read_text())
+        self.assertTrue((self.base/'data/applications/camera-local.desktop').exists())
+        self.install()
+        self.assertTrue(startup.exists())
+        self.assertEqual(json.loads((self.target/'settings.json').read_text()), config())
+        self.install(autostart=False)
+        self.assertFalse(startup.exists())
+
+    def test_stop_failure_does_not_replace_payload(self):
+        self.install(desktop=False)
+        old = self.target/'index.html'; old.write_text('old version')
+        import subprocess
+        with patch('install.subprocess.run', side_effect=subprocess.TimeoutExpired('stop', 20)):
+            with self.assertRaises(subprocess.TimeoutExpired): self.install(desktop=False)
+        self.assertEqual(old.read_text(), 'old version')
+        self.assertFalse(list(self.base.glob('.camera-local-stage-*')))
+
+    def test_private_file_replacement_does_not_follow_symlink(self):
+        victim = self.base/'valuable'; victim.write_text('keep')
+        alias = self.base/'alias'; alias.symlink_to(victim)
+        install.write_private(alias, 'new')
+        self.assertEqual(victim.read_text(), 'keep')
+        self.assertFalse(alias.is_symlink())
+        self.assertEqual(alias.stat().st_mode & 0o777, 0o600)
+
+    def test_bad_desktop_path_fails_before_install(self):
+        self.target = self.base/'bad\npath'
+        with self.assertRaises(ValueError): self.install()
+        self.assertFalse(self.target.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

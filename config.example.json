@@ -5,7 +5,7 @@
   "rtsp_port": 554,
   "main_path": "/onvif1",
   "sub_path": "/onvif2",
-  "ptz_enabled": true,
+  "ptz_enabled": false,
   "onvif_port": 5000,
   "ptz_path": "/onvif/deviceio_service",
   "profile": "IPCProfilesToken1",

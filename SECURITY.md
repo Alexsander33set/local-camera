@@ -18,7 +18,7 @@ O endpoint de métricas contém apenas uma fila limitada de amostras do navegado
 
 ## Dependências
 
-A versão e SHA-256 do go2rtc são fixados. Atualizações exigem revisão explícita desses valores e testes. Nenhum script remoto é executado durante a instalação.
+A versão e SHA-256 do go2rtc são fixados. Atualizações exigem revisão explícita desses valores e testes. O instalador não baixa scripts para executá-los via shell. A opção `--install-deps` instala Python e certificados pelos repositórios APT configurados no sistema, com seus mecanismos de assinatura e scripts de pacote. As demais etapas são executadas como o usuário local.
 
 ## Relatar problemas
 

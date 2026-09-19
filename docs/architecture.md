@@ -4,6 +4,8 @@ Navegador → painel Python em loopback → comandos ONVIF na câmera.
 
 Navegador → go2rtc em loopback → fluxo RTSP autenticado da câmera.
 
+- `install.sh`: checagem de pré-requisitos; instalação opcional de Python e certificados com APT.
+- `runtime-files.json`: lista explícita do conteúdo distribuído.
 - `install.py`: instalação por usuário, checksum do binário e geração de configuração privada.
 - `camera_local/settings.py`: validação e leitura da configuração.
 - `camera_local/control_server.py`: HTTP local, arquivos do painel, controles com parada temporizada e métricas limitadas em memória.

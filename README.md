@@ -20,9 +20,10 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 
 | Item | Situação |
 | --- | --- |
-| Linux x86-64 | Testado no Zorin OS 18.1 |
+| Linux x86-64 | Uso com câmera no Zorin OS 18.1; instalação automatizada em Ubuntu 22.04 e Debian 12 |
 | Linux ARM64 | Instalador disponível; ainda não validado em hardware |
-| Python | 3.10 ou superior; apenas biblioteca padrão |
+| Python | 3.10 ou superior, incluindo SSL; apenas biblioteca padrão |
+| Certificados HTTPS | Pacote `ca-certificates`, para verificar o download oficial |
 | Navegador | Precisa de H.264 e Media Source Extensions; WebRTC é experimental |
 | Windows e macOS | Ainda não suportados pelo instalador |
 | Câmera | RTSP habilitado e acessível pela mesma LAN |
@@ -33,17 +34,38 @@ O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se
 
 ## Instalar
 
-Clone este repositório e execute na pasta do projeto:
+Em Debian 12+, Ubuntu 22.04+ e Zorin 17/18, obtenha o código pelo Git (ou baixe e extraia o ZIP pelo GitHub). Enquanto o repositório for privado, é necessário acesso à sua conta GitHub para baixá-lo.
 
 ```sh
-python3 install.py
+# Apenas se ainda não tiver Git; dispensável ao usar o ZIP:
+sudo apt-get update
+sudo apt-get install -y git ca-certificates
+git clone git@github.com:Alexsander33set/camera-local.git
+cd camera-local
+sh install.sh --install-deps
 ```
+
+O clone por SSH pressupõe uma chave autorizada no GitHub. Também é possível usar `gh repo clone Alexsander33set/camera-local` com o GitHub CLI autenticado.
+
+`--install-deps` instala **Python 3 e certificados CA** pelo gerenciador do sistema; usa `sudo` somente nessa etapa, se necessário. Execute o instalador com seu usuário normal, sem `sudo sh install.sh`: o aplicativo e seus atalhos pertencem ao usuário que executa a instalação. A opção deve vir antes das demais opções.
+
+Se os pré-requisitos já estiverem disponíveis:
+
+```sh
+sh install.sh
+```
+
+Em outras distribuições Linux, instale Python ≥ 3.10 com SSL e certificados CA pelo gerenciador da distribuição, depois execute `sh install.sh`. A instalação automática de pacotes está limitada a sistemas com APT; outras distribuições ainda não foram testadas.
+
+É necessário um navegador gráfico com H.264/MSE. Use o navegador já instalado em seu desktop; o instalador não escolhe nem instala um navegador. Em máquinas sem ambiente gráfico, `abrir-camera --serve-only` inicia os serviços, mas a visualização continua exigindo um navegador **no próprio computador**.
+
+Não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. A única dependência binária do aplicativo é o go2rtc, obtido pelo instalador.
 
 O instalador solicita o IP da câmera, o usuário e a **senha RTSP/NVR**, sem exibir a senha. A senha da conta Yoosee pode ser diferente. Ele pergunta se o perfil de movimento deve ser habilitado.
 
 Se o RTSP ainda estiver desabilitado, ative **NVR Connection / Conexão NVR** nas configurações da câmera no Yoosee. Não é necessário redirecionar portas no roteador.
 
-O instalador baixa o **go2rtc v1.9.14** da distribuição oficial e confere um SHA-256 fixado no código. Não usa `sudo`, não modifica o firmware e não cria regras no roteador.
+O instalador baixa o **go2rtc v1.9.14** da distribuição oficial e confere um SHA-256 fixado no código. A instalação do aplicativo não usa privilégios administrativos, não modifica o firmware e não cria regras no roteador. A primeira instalação exige acesso HTTPS ao GitHub; veja a opção offline abaixo.
 
 Depois, abra **Câmera local** no menu de aplicativos ou execute:
 
@@ -51,9 +73,33 @@ Depois, abra **Câmera local** no menu de aplicativos ou execute:
 ~/.local/share/camera-local/abrir-camera
 ```
 
-O painel usa `http://127.0.0.1:1985/`. O atalho inicia os serviços; abrir apenas a URL não os inicia após reiniciar o computador.
+O painel usa **http://127.0.0.1:1985/**. Você pode salvar esse endereço nos favoritos. O atalho **Câmera local** inicia os serviços e abre o navegador padrão; repetir a abertura reutiliza os serviços.
+
+### Depois de reiniciar: menu ou favorito?
+
+Por padrão, abra **Câmera local** no menu após entrar na sessão. Depois disso, o favorito funciona. Abrir apenas a URL não inicia um servidor que está parado.
+
+Para poder abrir diretamente o favorito depois de entrar no desktop, habilite a inicialização automática:
+
+```sh
+sh install.sh --autostart
+```
+
+Isso cria `~/.config/autostart/camera-local.desktop`, que inicia os serviços em segundo plano **ao entrar na sessão gráfica**, sem abrir uma janela do navegador. Não é um serviço de boot: não inicia antes do login, e depende de um desktop que suporte o padrão [XDG Autostart](https://specifications.freedesktop.org/autostart/latest/). Aguarde alguns segundos após o login antes de abrir o favorito. As atualizações preservam essa escolha.
+
+Para desabilitar:
+
+```sh
+sh install.sh --no-autostart
+```
+
+O atalho do menu é criado por padrão em `~/.local/share/applications/camera-local.desktop`; `--no-desktop` omite sua criação. Se seu desktop não atualizar o menu imediatamente, saia e entre na sessão. `--no-desktop` não remove um atalho já existente.
+
+Os caminhos acima são os padrões. `XDG_DATA_HOME` muda a base da instalação e do menu; `XDG_CONFIG_HOME` muda a base do autostart. Se usar `--install-dir`, use o caminho correspondente nos comandos de abrir/parar e nas próximas atualizações.
 
 ## Configuração avançada
+
+O arquivo **`settings.json` faz o papel de configuração privada** que em outros projetos seria um `.env`. Não é necessário criar os dois: este projeto não carrega arquivos `.env`. O assistente de instalação já gera o JSON; `config.example.json` documenta todas as opções com valores fictícios.
 
 As credenciais ficam em `~/.local/share/camera-local/settings.json`, fora do checkout, com permissão `600`; o diretório da instalação usa `700`. O instalador também gera um `go2rtc.yaml` privado.
 
@@ -65,10 +111,23 @@ chmod 700 ~/.config/camera-local
 cp config.example.json ~/.config/camera-local/settings.json
 chmod 600 ~/.config/camera-local/settings.json
 # Edite o arquivo local com seu IP e sua senha.
-python3 install.py --config ~/.config/camera-local/settings.json
+sh install.sh --config ~/.config/camera-local/settings.json
 ```
 
 Não coloque senhas em argumentos do terminal, issues, commits ou capturas de tela. Nunca use a senha de exemplo como senha real.
+
+O arquivo fornecido com `--config` é copiado para a instalação; ele não fica sincronizado automaticamente. Depois de editá-lo, reaplique o mesmo comando e abra o atalho. Sem `--config`, a atualização reutiliza o JSON da instalação existente.
+
+| Campos do JSON | Uso |
+| --- | --- |
+| `host`, `username`, `password` | IP privado IPv4 da câmera e credenciais RTSP/NVR |
+| `rtsp_port`, `main_path`, `sub_path` | Porta e caminhos dos dois fluxos; dependem do modelo |
+| `ptz_enabled` | Ativa movimento; desabilitado no exemplo até confirmar compatibilidade |
+| `onvif_port`, `ptz_path`, `profile`, `step_seconds` | Perfil de controle ONVIF; passos de 0,1 a 1 segundo |
+| `panel_port`, `video_port`, `webrtc_port` | Portas locais distintas; padrão 1985, 1984, 8555 |
+| `firmware` | Texto informativo exibido no painel |
+
+As alterações de portas também mudam a URL dos favoritos. Chaves desconhecidas e valores inválidos são rejeitados. Strings no JSON exigem aspas e escapes JSON; para senhas com caracteres especiais, prefira o assistente inicial.
 
 Outras opções:
 
@@ -78,17 +137,17 @@ python3 install.py --no-desktop
 python3 install.py --go2rtc /caminho/do/binario-oficial
 ```
 
-O binário local também precisa corresponder ao checksum fixado. Uma instalação existente mantém suas configurações privadas. As portas podem ser alteradas no JSON se houver conflito.
+Para instalar sem internet, transfira o checkout/ZIP e o binário oficial correspondente à arquitetura para a máquina de destino, com os pré-requisitos já instalados, e use `--go2rtc`. O binário local também precisa corresponder ao checksum fixado em `install.py`. Atualizações reutilizam o binário já instalado quando seu checksum corresponde à versão exigida. Uma instalação existente mantém suas configurações privadas. As portas podem ser alteradas no JSON se houver conflito.
 
 ## Atualizar e parar
 
 ```sh
-git pull
-python3 install.py
+git pull --ff-only
+sh install.sh
 ~/.local/share/camera-local/abrir-camera
 ```
 
-O instalador para apenas os processos registrados por esta instalação. Após atualizar a página, use `Ctrl+Shift+R` para recarregar os arquivos do reprodutor.
+O instalador prepara os arquivos antes de parar os processos registrados por esta instalação e aguarda seu encerramento. Os arquivos são substituídos por renomeação, evitando truncar um executável em uso. Falhas na preparação ou no encerramento abortam antes da substituição; a atualização completa ainda não é uma transação com rollback em caso de falta de energia. Não abra o atalho durante uma atualização. Diretórios existentes que não pareçam uma instalação são recusados. Após atualizar a página, use `Ctrl+Shift+R` para recarregar os arquivos do reprodutor.
 
 Para parar os serviços sem desinstalar:
 
@@ -96,7 +155,7 @@ Para parar os serviços sem desinstalar:
 ~/.local/share/camera-local/abrir-camera --stop
 ```
 
-Para remover, primeiro pare os serviços. Depois remova manualmente o diretório de instalação e `~/.local/share/applications/camera-local.desktop`. Isso também remove suas configurações; preserve uma cópia privada se desejar reinstalar.
+Para remover, primeiro pare os serviços. Desabilite também o autostart ou remova `~/.config/autostart/camera-local.desktop`. Depois remova manualmente o diretório de instalação e `~/.local/share/applications/camera-local.desktop`. Isso também remove suas configurações; preserve uma cópia privada se desejar reinstalar.
 
 ## Se o vídeo ficar em “Aguardando vídeo”
 
@@ -122,6 +181,19 @@ Leia [SECURITY.md](SECURITY.md) e [a arquitetura](docs/architecture.md) antes de
 python3 -m unittest discover -s tests -v
 node tests/test-player.mjs
 ```
+
+Para executar os testes do reprodutor, instale Node.js 22. O CI testa Python 3.10 e 3.12 e instala o aplicativo com o binário real em containers Ubuntu 22.04 e Debian 12, inicialmente sem Python. O teste cobre pré-requisitos, menu/autostart gerados, início sem duplicação, atualização offline durante execução e parada. Não valida renderização de vídeo nem login em um desktop gráfico.
+
+Para repetir o teste de instalação isolada, se tiver Docker instalado:
+
+```sh
+docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 sh /src/tests/clean-install.sh
+docker run --rm -v "$PWD:/src:ro" debian:12-slim sh /src/tests/clean-install.sh
+```
+
+`tests/clean-install.sh` é exclusivo para containers descartáveis: instala pacotes do sistema. Os testes usam câmera fictícia e não iniciam fluxos nem enviam comandos a uma câmera. Docker é ferramenta de teste, não requisito do aplicativo.
+
+Para repetir exatamente uma versão do código, use seu commit (`git checkout <commit>`). O binário go2rtc tem versão e SHA-256 fixados; os pacotes do sistema recebem as versões disponíveis nos repositórios da distribuição. Isso é uma instalação reproduzível funcionalmente, não uma imagem de sistema idêntica byte a byte. `runtime-files.json` lista explicitamente os arquivos distribuídos, evitando copiar arquivos privados ou temporários do diretório de desenvolvimento.
 
 Node.js é usado somente no teste do reprodutor; não é requisito para instalar ou executar o painel. Os testes Python usam configurações fictícias e não movimentam uma câmera real.
 
