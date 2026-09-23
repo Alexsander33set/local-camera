@@ -11,6 +11,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 from settings import read
+from stream_config import write_go2rtc
 
 BASE = Path(__file__).resolve().parent
 os.umask(0o077)
@@ -78,9 +79,14 @@ with (BASE / '.launch.lock').open('w') as lock:
         stop_managed('video', BASE / 'go2rtc')
         raise SystemExit(0)
     CONFIG = read()
+    write_go2rtc(CONFIG, BASE)
     URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
+    if '--restart-video' in sys.argv:
+        stop_managed('video', BASE / 'go2rtc')
     start('video', [str(BASE/'go2rtc'), '-config', str(BASE/'go2rtc.yaml')],
-          lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: 'camera' in d))
+          lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: isinstance(d, dict)))
+    if '--restart-video' in sys.argv:
+        raise SystemExit(0)
     start('controls', [sys.executable, str(BASE/'control_server.py')],
           lambda: healthy(CONFIG['panel_port'], '/api/status', lambda d: d.get('service') == 'camera-local-controls'))
 if '--serve-only' not in sys.argv:

@@ -48,7 +48,7 @@ class SettingsTests(unittest.TestCase):
                 target=install.install(config(),root/'runtime',binary,desktop=False)
             self.assertEqual((target/'settings.json').stat().st_mode&0o777,0o600)
             self.assertEqual(target.stat().st_mode&0o777,0o700)
-            self.assertIn('http://127.0.0.1:1984',(target/'index.html').read_text())
+            self.assertIn('http://127.0.0.1:1984',(target/'app.js').read_text())
             for f in (target/'web').rglob('*'):
                 if f.is_file():self.assertNotIn(config()['password'],f.read_text())
             self.assertFalse((target/'web/settings.json').exists())
@@ -70,28 +70,28 @@ class ControlTests(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
 
     def test_stop_even_after_timeout_and_no_queue(self):
-        c=self.module;calls=[]
+        c=self.module.MANAGER.controllers['camera'];calls=[]
         def soap(op,inner,after_send=None):
             calls.append(op)
             if after_send:after_send()
             if op=='ContinuousMove':raise TimeoutError()
             return {'acknowledged':False}
-        with patch.object(c,'soap',soap),patch.dict(c.CONFIG,{'step_seconds':.1}):
+        with patch.object(c,'soap',soap),patch.dict(c.config,{'step_seconds':.1}):
             with self.assertRaises(TimeoutError):c.move('left')
-        self.assertEqual(calls,['ContinuousMove','Stop','Stop']);self.assertFalse(c.LOCK.locked())
-        c.LOCK.acquire()
+        self.assertEqual(calls,['ContinuousMove','Stop','Stop']);self.assertFalse(c.lock.locked())
+        c.lock.acquire()
         try:
             with patch.object(c,'soap') as send:
                 with self.assertRaises(BlockingIOError):c.move('right')
                 send.assert_not_called()
-        finally:c.LOCK.release()
+        finally:c.lock.release()
 
     def test_http_controls_require_token_and_same_origin(self):
         c=self.module
         server=c.ThreadingHTTPServer(('127.0.0.1',0),c.Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         port=server.server_address[1]
         try:
-            with patch.object(c,'PORT',port),patch.object(c,'move') as move:
+            with patch.object(c,'PORT',port),patch.object(c.MANAGER.controllers['camera'],'move') as move:
                 def request(headers,body=b'{"direction":"left"}'):
                     client=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
                     client.request('POST','/api/move',body=body,headers={'Content-Type':'application/json',**headers})

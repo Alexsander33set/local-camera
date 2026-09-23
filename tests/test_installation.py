@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from test_core import config, ROOT
 import install
+from catalog import normalize
 
 
 class InstallationTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class InstallationTests(unittest.TestCase):
         self.assertTrue((self.base/'data/applications/camera-local.desktop').exists())
         self.install()
         self.assertTrue(startup.exists())
-        self.assertEqual(json.loads((self.target/'settings.json').read_text()), config())
+        self.assertEqual(json.loads((self.target/'settings.json').read_text()), normalize(config()))
         self.install(autostart=False)
         self.assertFalse(startup.exists())
 

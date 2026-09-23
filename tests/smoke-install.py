@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='camera smoke ') as tmp:
     env.pop('CAMERA_LOCAL_CONFIG', None)
     target = base/'runtime with spaces'
     config = json.loads((ROOT/'config.example.json').read_text())
-    config.update(host='192.168.50.20', password='fixture-only', ptz_enabled=False)
+    config['cameras'][0].update(host='192.168.50.20', password='fixture-only', ptz_enabled=False)
     private = base/'private.json'
     private.write_text(json.dumps(config)); private.chmod(0o600)
     command = ['sh', str(ROOT/'install.sh'), '--config', str(private), '--install-dir', str(target)]
@@ -43,6 +43,23 @@ with tempfile.TemporaryDirectory(prefix='camera smoke ') as tmp:
         assert (base/'data/applications/camera-local.desktop').exists()
         startup = base/'config/autostart/camera-local.desktop'
         assert '--serve-only' in startup.read_text()
+        # Exercise mutations through HTTP, with the real video server restarted.
+        token = json.loads(get(1985, '/api/status'))['csrf']
+        def post(action, body):
+            request = urllib.request.Request(f'http://127.0.0.1:1985/api/{action}',
+                data=json.dumps(body).encode(), headers={'Content-Type':'application/json','X-Camera-Token':token})
+            with HTTP.open(request, timeout=30) as response:
+                return json.load(response)
+        second = post('save', {'revision':0,'confirm_credentials':True,
+            'camera':{'name':'Second fixture','host':'192.168.50.21','username':'admin','password':'second-fixture'}})
+        assert len(second['catalog']['cameras']) == 2
+        assert 'second-fixture' not in json.dumps(second)
+        second_id = second['camera_id']
+        assert second_id in json.loads(get(1984, '/api/streams'))
+        second = post('rebind', {'id':second_id,'revision':1,'host':'192.168.50.22','confirm_credentials':True})
+        assert second['catalog']['cameras'][1]['host'] == '192.168.50.22'
+        post('remove', {'id':second_id,'revision':2,'confirm_remove':True})
+        assert second_id not in json.loads(get(1984, '/api/streams'))
         # Another installation must not silently attach to this installation's services.
         other = base/'other-runtime'
         run('sh', str(ROOT/'install.sh'), '--config', str(private), '--install-dir', str(other),
@@ -55,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix='camera smoke ') as tmp:
         env['https_proxy'] = 'http://127.0.0.1:1'
         run(*command)
         assert startup.exists(), 'An update must preserve the autostart preference'
-        assert json.loads((target/'settings.json').read_text())['password'] == 'fixture-only'
+        assert json.loads((target/'settings.json').read_text())['cameras'][0]['password'] == 'fixture-only'
         run(launcher, '--serve-only')
         get(1985, '/api/status')
         run(*command, '--no-autostart')
@@ -72,4 +89,19 @@ with tempfile.TemporaryDirectory(prefix='camera smoke ') as tmp:
             pass
         else:
             raise AssertionError(f'Listener {port} remained after shutdown')
-print('PASS: real install, private config, desktop, autostart, start twice, offline update while running, disable autostart, stop')
+# A new installation needs no camera credentials or terminal prompts.
+with tempfile.TemporaryDirectory(prefix='camera onboarding ') as tmp:
+    base = Path(tmp)
+    env = {**os.environ, 'XDG_DATA_HOME': str(base/'data'), 'XDG_CONFIG_HOME': str(base/'config')}
+    env.pop('CAMERA_LOCAL_CONFIG', None)
+    subprocess.run(['sh', str(ROOT/'install.sh'), '--install-dir', str(base/'runtime'), '--no-desktop'],
+                   env=env, stdin=subprocess.DEVNULL, check=True, timeout=90)
+    launcher = str(base/'runtime/abrir-camera')
+    try:
+        subprocess.run([launcher, '--serve-only'], env=env, check=True, timeout=20)
+        assert json.loads(get(1984, '/api/streams')) == {}
+        assert json.loads((base/'runtime/settings.json').read_text())['cameras'] == []
+        assert b'camera-form' in get(1985, '/')
+    finally:
+        subprocess.run([launcher, '--stop'], env=env, check=True, timeout=20)
+print('PASS: real install, private config, desktop, autostart, start twice, HTTP camera lifecycle, offline update, stop, empty onboarding')

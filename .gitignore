@@ -16,3 +16,5 @@ go2rtc_linux_*
 *.png
 diagnostic-*.json
 playback-*.json
+
+node_modules/

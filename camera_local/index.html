@@ -1,7 +1,47 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera local</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
 <body><header><div><h1>Câmera local</h1><p>Vídeo e controles na sua rede</p></div><span class="local">Acesso neste computador</span></header>
-<main><section class="viewer" aria-label="Vídeo ao vivo"><div class="video"><iframe id="video" title="Transmissão ao vivo da câmera" src="__VIDEO_ORIGIN__/player.html?src=camera&mode=stable" allow="autoplay; fullscreen" allowfullscreen></iframe></div><div class="toolbar"><label for="quality">Qualidade do vídeo</label><select id="quality"><option value="camera">Principal</option><option value="camera_leve">Leve</option></select><label for="playback">Reprodução</label><select id="playback"><option value="stable">Estável (~2 s de atraso)</option><option value="webrtc">WebRTC (experimental)</option><option value="fast">Original</option></select><button id="reload" type="button">Reconectar vídeo</button></div><p id="video-status" class="hint" role="status" aria-live="polite"></p><p class="hint">Use os controles do vídeo para pausar ou abrir em tela cheia.</p></section>
+<nav class="camera-bar" aria-label="Câmeras"><label for="camera-select">Câmera</label><select id="camera-select" disabled><option>Carregando…</option></select><button id="manage" type="button" aria-expanded="false" aria-controls="settings-panel">Gerenciar câmeras</button><span id="change-notice" role="status"></span></nav>
+<section id="settings-panel" hidden aria-labelledby="settings-title">
+ <div class="section-title"><h2 id="settings-title">Suas câmeras</h2><button id="close-settings" type="button">Fechar configurações</button></div>
+ <p class="hint">Cadastre câmeras da sua rede. As senhas ficam neste computador e não aparecem na lista.</p>
+ <div class="settings-columns">
+  <section aria-labelledby="discovery-title"><h3 id="discovery-title">Buscar na rede</h3>
+   <label for="network">Rede deste computador</label><select id="network"></select>
+   <button id="discover" type="button">Buscar câmeras</button>
+   <p class="hint">Busca ONVIF, sem enviar senhas. A câmera precisa estar ligada, na mesma rede e com descoberta habilitada.</p>
+   <label class="check"><input id="auto-discovery" type="checkbox">Buscar possíveis mudanças de endereço a cada minuto</label>
+   <button id="save-preferences" type="button">Salvar preferência de busca</button>
+   <p id="discovery-status" role="status" class="hint"></p><ul id="discoveries" class="results"></ul>
+   <h3>Cadastradas</h3><ul id="registered" class="results"></ul><button id="add-manual" type="button">Adicionar pelo endereço IP</button>
+  </section>
+  <section aria-labelledby="form-title"><h3 id="form-title">Adicionar câmera</h3>
+   <form id="camera-form">
+    <p id="identity-hint" class="hint"></p>
+    <label for="camera-name">Nome</label><input id="camera-name" name="name" required maxlength="80" placeholder="Ex.: Entrada">
+    <label for="camera-host">Endereço IP local</label><input id="camera-host" name="host" required inputmode="decimal" placeholder="Ex.: 192.168.1.20" autocomplete="off">
+    <label for="camera-user">Usuário RTSP/NVR</label><input id="camera-user" name="username" required maxlength="256" value="admin" autocomplete="off">
+    <label for="camera-password">Senha RTSP/NVR</label><input id="camera-password" name="password" type="password" maxlength="256" autocomplete="new-password" required aria-describedby="password-hint"><p id="password-hint" class="hint">Use a senha de acesso local da câmera, que pode ser diferente da conta do aplicativo.</p>
+    <details><summary>Configurações avançadas</summary>
+     <label for="rtsp-port">Porta RTSP</label><input id="rtsp-port" name="rtsp_port" type="number" min="1" max="65535" value="554" required>
+     <label for="main-path">Caminho do vídeo principal</label><input id="main-path" name="main_path" value="/onvif1" required maxlength="512">
+     <label for="sub-path">Caminho do vídeo leve</label><input id="sub-path" name="sub_path" value="/onvif2" required maxlength="512">
+     <label class="check"><input id="ptz-enabled" name="ptz_enabled" type="checkbox">Habilitar movimento (perfil Yoosee compatível)</label>
+     <label for="onvif-port">Porta ONVIF</label><input id="onvif-port" name="onvif_port" type="number" min="1" max="65535" value="5000" required>
+     <label for="ptz-path">Caminho do serviço de movimento</label><input id="ptz-path" name="ptz_path" value="/onvif/deviceio_service" required maxlength="512">
+     <label for="profile">Perfil de movimento</label><input id="profile" name="profile" value="IPCProfilesToken1" required maxlength="100">
+     <label for="step-seconds">Duração do passo (segundos)</label><input id="step-seconds" name="step_seconds" type="number" min="0.1" max="1" step="0.1" value="0.8" required>
+    </details>
+    <label class="check"><input id="confirm-credentials" type="checkbox" required>Reconheço esta câmera e autorizo o envio das credenciais ao endereço informado.</label>
+    <div class="form-actions"><button type="submit" class="primary">Salvar câmera</button><button id="cancel-edit" type="button">Limpar formulário</button></div>
+   </form>
+   <section id="rebind-panel" hidden aria-labelledby="rebind-title"><h3 id="rebind-title">Confirmar endereço da câmera</h3><p id="rebind-description"></p><label for="rebind-host">Novo endereço IP local</label><input id="rebind-host" inputmode="decimal" autocomplete="off"><p class="hint">O identificador ONVIF é anunciado na rede e pode ser imitado. Confira o aparelho antes de reutilizar sua senha. Uma troca manual remove o identificador antigo até uma nova vinculação pela busca.</p><label class="check"><input id="rebind-confirm" type="checkbox">Reconheço o aparelho neste endereço e autorizo reutilizar suas credenciais.</label><button id="apply-rebind" type="button">Confirmar novo endereço</button><button id="cancel-rebind" type="button">Cancelar</button></section>
+   <p id="settings-status" class="hint" role="status" aria-live="polite"></p>
+  </section>
+ </div>
+</section>
+<section id="empty-state" hidden><h2>Adicione sua primeira câmera</h2><p>Use “Buscar câmeras” ou informe o endereço IP. Ative RTSP/NVR no aparelho antes de abrir o vídeo.</p></section>
+<main id="camera-view" hidden><section class="viewer" aria-label="Vídeo ao vivo"><div class="video"><iframe id="video" title="Transmissão ao vivo da câmera" src="about:blank" allow="autoplay; fullscreen" allowfullscreen></iframe></div><div class="toolbar"><label for="quality">Qualidade do vídeo</label><select id="quality"><option value="camera">Principal</option><option value="camera_leve">Leve</option></select><label for="playback">Reprodução</label><select id="playback"><option value="stable">Estável (~2 s de atraso)</option><option value="webrtc">WebRTC (experimental)</option><option value="fast">Original</option></select><button id="reload" type="button">Reconectar vídeo</button></div><p id="video-status" class="hint" role="status" aria-live="polite"></p><p class="hint">Use os controles do vídeo para pausar ou abrir em tela cheia.</p></section>
 <aside aria-label="Controles da câmera"><section><h2>Movimentar câmera</h2><p class="hint">Cada clique envia um passo curto. Aguarde a imagem acompanhar o movimento.</p><div class="pad" role="group" aria-label="Direção do movimento"><button class="up move" data-direction="up" aria-label="Mover para cima" disabled><span aria-hidden="true">↑</span>Cima</button><button class="left move" data-direction="left" aria-label="Mover para esquerda" disabled><span aria-hidden="true">←</span>Esquerda</button><button id="stop" class="stop" disabled>Parar</button><button class="right move" data-direction="right" aria-label="Mover para direita" disabled><span aria-hidden="true">→</span>Direita</button><button class="down move" data-direction="down" aria-label="Mover para baixo" disabled><span aria-hidden="true">↓</span>Baixo</button></div><p id="status" role="status" aria-live="polite">Conectando aos controles…</p></section>
-<section class="light"><div class="section-title"><h2>Spotlight</h2><span class="unavailable">Indisponível</span></div><p class="hint">Esta câmera não respondeu aos controles locais de iluminação. Por enquanto, use o Yoosee para acender ou apagar a luz.</p></section>
+<section class="light"><div class="section-title"><h2>Spotlight</h2><span class="unavailable">Indisponível</span></div><p class="hint">O controle de iluminação ainda não está disponível neste painel.</p></section>
 <details><summary>Informações da câmera</summary><dl><dt>Endereço</dt><dd id="camera-address">Carregando…</dd><dt>Firmware</dt><dd id="camera-firmware">Carregando…</dd><dt>Movimento</dt><dd>ONVIF, passos curtos</dd></dl></details></aside></main><footer>Os controles de luz e movimento dependem dos recursos que o firmware disponibiliza na rede local.</footer></body></html>

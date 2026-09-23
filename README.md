@@ -6,6 +6,9 @@ Vídeo de câmeras RTSP e controles de movimento no navegador, sem depender do a
 
 ## O que funciona
 
+- Cadastro de até 16 câmeras, com seleção no painel, credenciais e controles separados.
+- Descoberta ONVIF na interface de rede escolhida, sem enviar senhas.
+- Avisos de possível mudança de IP, com confirmação antes de reutilizar credenciais.
 - Vídeo principal e fluxo de menor resolução, usando go2rtc.
 - Reprodução MSE com reserva inicial de aproximadamente dois segundos.
 - Limpeza do buffer baseada na posição reproduzida, recuperação de lacunas e reconexão.
@@ -59,9 +62,32 @@ Em outras distribuições Linux, instale Python ≥ 3.10 com SSL e certificados 
 
 É necessário um navegador gráfico com H.264/MSE. Use o navegador já instalado em seu desktop; o instalador não escolhe nem instala um navegador. Em máquinas sem ambiente gráfico, `abrir-camera --serve-only` inicia os serviços, mas a visualização continua exigindo um navegador **no próprio computador**.
 
-Não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. A única dependência binária do aplicativo é o go2rtc, obtido pelo instalador.
+Para instalar e usar, não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. A única dependência binária do aplicativo é o go2rtc, obtido pelo instalador.
 
-O instalador solicita o IP da câmera, o usuário e a **senha RTSP/NVR**, sem exibir a senha. A senha da conta Yoosee pode ser diferente. Ele pergunta se o perfil de movimento deve ser habilitado.
+Na primeira instalação, o instalador prepara um **cadastro vazio**. Abra **Câmera local** pelo menu para cadastrar seus aparelhos pelo navegador. Não é mais necessário digitar IP ou senha no terminal. Para manter o assistente antigo, use `sh install.sh --terminal-setup`.
+
+No painel, abra **Gerenciar câmeras**:
+
+1. Escolha a interface da rede em que a câmera está conectada (por exemplo, a conexão Ethernet do computador). Interfaces Docker/VPN podem aparecer; escolha a LAN correta.
+2. Clique em **Buscar câmeras**, selecione um resultado e escolha adicionar uma nova câmera ou vinculá-la a uma já cadastrada. A descoberta sozinha não cadastra nem autentica nenhum aparelho.
+3. Preencha nome, usuário e **senha RTSP/NVR**, confirme o destino das credenciais e salve. Se não houver resposta ONVIF, use **Adicionar pelo endereço IP**.
+4. Selecione a câmera na barra acima do vídeo. Principal e Leve continuam sendo qualidades da câmera selecionada. Cada aba pode selecionar uma câmera diferente; não há mosaico nesta versão.
+
+Os caminhos `/onvif1` e `/onvif2` e o perfil de movimento são padrões do firmware Yoosee testado, não valores universais ONVIF. Ajuste-os em **Configurações avançadas**. Descobrir uma câmera não confirma suporte ao vídeo nem autenticação. Salvar registra a configuração; o vídeo comprova se caminho, senha e codec funcionam.
+
+### Quando o IP mudar
+
+A identidade ONVIF anunciada (UUID) fica vinculada ao cadastro ao selecionar um resultado de busca. Ela permite sugerir o mesmo aparelho em outro IP, sem associar a senha simplesmente a qualquer dispositivo que ocupe o endereço antigo.
+
+Em **Gerenciar câmeras**, a opção de busca automática consulta a interface escolhida a cada minuto e mostra possíveis mudanças. Ela vem desabilitada. Para aplicar uma mudança, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
+
+**O UUID não é uma prova criptográfica de identidade.** Por isso, este projeto não envia automaticamente uma senha a um IP novo apenas por receber o mesmo identificador na rede. Respostas com UUID duplicado são sinalizadas e não podem ser vinculadas pela busca. Resultados expiram após dois minutos; refaça a busca se necessário.
+
+Para aparelhos sem descoberta ou identidade utilizável, use **Atualizar endereço** no cadastro. Uma troca manual de IP remove a identidade anterior, pois ela não foi observada no novo endereço. A configuração antiga é migrada preservando a senha, mas começa sem identidade até você vinculá-la a um resultado de busca.
+
+A busca funciona na LAN selecionada, com IPv4 privado RFC1918. Se mover o aparelho para outra rede Wi-Fi, primeiro conecte a câmera à nova rede pelo método do fabricante e conecte o computador à mesma LAN. O painel não reconfigura o Wi-Fi da câmera, não atravessa VLANs, não procura pela internet e não vence isolamento de clientes, firewall ou descoberta desativada.
+
+As alterações de câmera reiniciam o servidor de vídeo local para aplicar a configuração; outras transmissões deste painel podem reconectar brevemente. Alterar apenas a preferência de busca não reinicia esse servidor.
 
 Se o RTSP ainda estiver desabilitado, ative **NVR Connection / Conexão NVR** nas configurações da câmera no Yoosee. Não é necessário redirecionar portas no roteador.
 
@@ -116,16 +142,20 @@ sh install.sh --config ~/.config/camera-local/settings.json
 
 Não coloque senhas em argumentos do terminal, issues, commits ou capturas de tela. Nunca use a senha de exemplo como senha real.
 
+O formato atual usa `version: 2`, portas locais e preferências de busca no nível principal, e a lista `cameras` com os campos de cada aparelho. O formato antigo, com uma única câmera, continua sendo importado. Importar explicitamente um JSON substitui o cadastro inteiro; um arquivo antigo de uma câmera não preserva câmeras adicionais. Prefira editar pela interface no uso diário.
+
 O arquivo fornecido com `--config` é copiado para a instalação; ele não fica sincronizado automaticamente. Depois de editá-lo, reaplique o mesmo comando e abra o atalho. Sem `--config`, a atualização reutiliza o JSON da instalação existente.
 
-| Campos do JSON | Uso |
+| Campos do JSON (por câmera, salvo indicação) | Uso |
 | --- | --- |
+| `id`, `name`, `identity` | Identificador interno, nome e UUID ONVIF opcional; o painel gerencia esses valores |
 | `host`, `username`, `password` | IP privado IPv4 da câmera e credenciais RTSP/NVR |
 | `rtsp_port`, `main_path`, `sub_path` | Porta e caminhos dos dois fluxos; dependem do modelo |
 | `ptz_enabled` | Ativa movimento; desabilitado no exemplo até confirmar compatibilidade |
 | `onvif_port`, `ptz_path`, `profile`, `step_seconds` | Perfil de controle ONVIF; passos de 0,1 a 1 segundo |
-| `panel_port`, `video_port`, `webrtc_port` | Portas locais distintas; padrão 1985, 1984, 8555 |
+| `panel_port`, `video_port`, `webrtc_port` | No nível principal: portas locais distintas; padrão 1985, 1984, 8555 |
 | `firmware` | Texto informativo exibido no painel |
+| `auto_discovery`, `discovery_interface` | No nível principal: busca periódica opcional e nome da interface local |
 
 As alterações de portas também mudam a URL dos favoritos. Chaves desconhecidas e valores inválidos são rejeitados. Strings no JSON exigem aspas e escapes JSON; para senhas com caracteres especiais, prefira o assistente inicial.
 
@@ -179,10 +209,11 @@ Leia [SECURITY.md](SECURITY.md) e [a arquitetura](docs/architecture.md) antes de
 
 ```sh
 python3 -m unittest discover -s tests -v
-node tests/test-player.mjs
+npm ci --ignore-scripts
+npm test
 ```
 
-Para executar os testes do reprodutor, instale Node.js 22. O CI testa Python 3.10 e 3.12 e instala o aplicativo com o binário real em containers Ubuntu 22.04 e Debian 12, inicialmente sem Python. O teste cobre pré-requisitos, menu/autostart gerados, início sem duplicação, atualização offline durante execução e parada. Não valida renderização de vídeo nem login em um desktop gráfico.
+Para executar os testes do reprodutor e da interface, instale Node.js 22 e use `npm ci --ignore-scripts`. `jsdom` é uma dependência exclusiva dos testes de interface, com versão e dependências transitivas fixadas em `package-lock.json`; nada disso é copiado para a instalação. O CI testa Python 3.10 e 3.12 e instala o aplicativo com o binário real em containers Ubuntu 22.04 e Debian 12, inicialmente sem Python. O teste cobre pré-requisitos, menu/autostart gerados, início sem duplicação, atualização offline durante execução e parada. Não valida renderização de vídeo nem login em um desktop gráfico.
 
 Para repetir o teste de instalação isolada, se tiver Docker instalado:
 
@@ -191,16 +222,16 @@ docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 sh /src/tests/clean-install.sh
 docker run --rm -v "$PWD:/src:ro" debian:12-slim sh /src/tests/clean-install.sh
 ```
 
-`tests/clean-install.sh` é exclusivo para containers descartáveis: instala pacotes do sistema. Os testes usam câmera fictícia e não iniciam fluxos nem enviam comandos a uma câmera. Docker é ferramenta de teste, não requisito do aplicativo.
+`tests/clean-install.sh` é exclusivo para containers descartáveis: instala pacotes do sistema. Os testes também cobrem cadastro vazio, cadastro/edição/remoção via HTTP, múltiplos fluxos, preservação de credenciais, confirmação de endereço, revisão concorrente e respostas ONVIF inválidas. Os testes usam câmera fictícia e não iniciam fluxos nem enviam comandos a uma câmera. Docker é ferramenta de teste, não requisito do aplicativo.
 
 Para repetir exatamente uma versão do código, use seu commit (`git checkout <commit>`). O binário go2rtc tem versão e SHA-256 fixados; os pacotes do sistema recebem as versões disponíveis nos repositórios da distribuição. Isso é uma instalação reproduzível funcionalmente, não uma imagem de sistema idêntica byte a byte. `runtime-files.json` lista explicitamente os arquivos distribuídos, evitando copiar arquivos privados ou temporários do diretório de desenvolvimento.
 
-Node.js é usado somente no teste do reprodutor; não é requisito para instalar ou executar o painel. Os testes Python usam configurações fictícias e não movimentam uma câmera real.
+Node.js é usado somente nos testes; não é requisito para instalar ou executar o painel. Os testes Python usam configurações fictícias e não movimentam uma câmera real.
 
 ## Próximos passos
 
 - Validar a reprodução contínua em diferentes navegadores e firmwares.
-- Melhorar a descoberta de capacidades ONVIF e documentar modelos testados.
+- Validar descoberta e identidades em dispositivos reais de diferentes fabricantes; descobrir capacidades ONVIF e documentar modelos testados.
 - Investigar spotlight sem prometer suporte antes de um teste real.
 - Avaliar instaladores Windows/macOS.
 

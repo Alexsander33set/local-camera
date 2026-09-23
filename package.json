@@ -1,0 +1,7 @@
+{
+  "name": "camera-local-tests",
+  "private": true,
+  "scripts": {"test": "node tests/test-player.mjs && node --test tests/test-ui.mjs"},
+  "engines": {"node": ">=22"},
+  "devDependencies": {"jsdom": "26.1.0"}
+}

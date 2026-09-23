@@ -24,3 +24,13 @@ O perfil `IPCProfilesToken1` e o caminho `/onvif/deviceio_service` funcionaram p
 MSE recebe MP4 fragmentado por WebSocket. A adaptação inicia após dois segundos de conteúdo e remove dados somente quando há pelo menos dez segundos de margem atrás do playhead. Lacunas são tratadas usando os intervalos reais de `SourceBuffer.buffered`, porque a remoção pode arredondar até um keyframe.
 
 O modo WebRTC usa apenas candidatos loopback. Permanece experimental, pois negociação de codec pode variar entre navegadores Linux. Métricas de readyState, quadros, buffer e conexão são encaminhadas ao painel por postMessage com validação de origem e janela; o servidor mantém até 100 amostras, sem persistência.
+
+## Cadastro e descoberta
+
+`catalog.py` valida o formato v2 e converte o formato anterior de uma câmera. `settings.json` é a fonte persistente; `stream_config.py` deriva a configuração privada do go2rtc. Na abertura do aplicativo, ela é regenerada para evitar divergência após uma interrupção. O instalador novo pode criar um catálogo vazio para primeiro uso no navegador.
+
+`manager.py` mantém o cadastro, revisão otimista, instâncias ONVIF por câmera e resultados temporários da descoberta. Alterações de câmera regeneram os fluxos e reiniciam somente o vídeo através do launcher; mudar preferências de descoberta dispensa esse reinício. A API reporta se a configuração foi salva mas o vídeo não pôde reiniciar. Atualizações entre arquivos não constituem uma transação resistente a qualquer falha de energia.
+
+`discovery.py` envia probes ONVIF WS-Discovery 2005/04 (NetworkVideoTransmitter), em uma interface Linux explícita, sem credenciais. Interfaces são enumeradas com ioctl da biblioteca padrão; não há dependência em nmap ou no comando ip. IPv6, descoberta entre VLANs, HTTPS para gerenciamento ONVIF e provisionamento de Wi-Fi não estão implementados. UUIDs são sugestões de identidade, nunca autorização automática para reenviar senhas.
+
+Cada fonte é nomeada pelo ID interno da câmera; `_leve` identifica seu substream. O seletor de câmera é local a cada aba. Pedidos PTZ incluem o ID explícito. O cadastro fica bloqueado durante movimento para preservar o destino de Stop; movimentos concorrentes são recusados, e Stop permanece disponível. As particularidades do perfil Yoosee permanecem em `onvif.py`.

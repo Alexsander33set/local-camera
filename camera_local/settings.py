@@ -3,6 +3,7 @@ import ipaddress
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 DEFAULTS = {
@@ -16,17 +17,25 @@ DEFAULTS = {
 }
 
 def validate(raw):
+    if not isinstance(raw, dict):
+        raise ValueError('Invalid settings object.')
+    if 'cameras' in raw:
+        from catalog import normalize
+        return normalize(raw)
     unknown = set(raw) - set(DEFAULTS)
     if unknown:
         raise ValueError('Unknown configuration fields: ' + ', '.join(sorted(unknown)))
     config = {**DEFAULTS, **raw}
     address = ipaddress.ip_address(config['host'])
-    if address.version != 4 or not address.is_private or address.is_loopback or address.is_multicast or address.is_unspecified:
+    if address.version != 4 or not any(address in ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')):
         raise ValueError('Use the private IPv4 address of a camera on your LAN.')
     if not isinstance(config['username'], str) or not config['username'] or not isinstance(config['password'], str) or not config['password']:
         raise ValueError('Camera username and RTSP password are required.')
     if not isinstance(config['profile'], str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', config['profile']):
         raise ValueError('Invalid ONVIF profile token.')
+    for field in ('username', 'password'):
+        if len(config[field]) > 256 or any(ord(c) < 32 for c in config[field]):
+            raise ValueError('Invalid credentials.')
     for field in ('rtsp_port', 'onvif_port', 'panel_port', 'video_port', 'webrtc_port'):
         if type(config[field]) is not int or not 1 <= config[field] <= 65535:
             raise ValueError('Invalid port: ' + field)
@@ -34,7 +43,7 @@ def validate(raw):
         raise ValueError('Local service ports must be different.')
     for field in ('main_path', 'sub_path', 'ptz_path'):
         value = config[field]
-        if not isinstance(value, str) or not value.startswith('/') or any(c in value for c in '\r\n#'):
+        if not isinstance(value, str) or not value.startswith('/') or len(value) > 512 or any(ord(c) < 32 or c in '#\\' for c in value):
             raise ValueError('Invalid camera path: ' + field)
     if type(config['step_seconds']) not in (int, float) or not 0.1 <= config['step_seconds'] <= 1.0:
         raise ValueError('Movement duration must be between 0.1 and 1 second.')
@@ -54,8 +63,13 @@ def write(path, config):
     path = Path(path)
     config = validate(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, 'w') as stream:
-        json.dump(config, stream, ensure_ascii=False, indent=2)
-        stream.write('\n')
+    fd, temporary = tempfile.mkstemp(prefix='.settings-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(config, stream, ensure_ascii=False, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)

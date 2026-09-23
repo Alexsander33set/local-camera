@@ -27,26 +27,12 @@ ASSETS = {
 }
 
 
-def build_go2rtc(config, destination):
-    quote = urllib.parse.quote
-    def stream(path):
-        # Encoding credentials is essential for passwords containing #, @, : etc.
-        return f"rtsp://{quote(config['username'], safe='')}:{quote(config['password'], safe='')}@{config['host']}:{config['rtsp_port']}{path}"
-    return '\n'.join([
-        'app:', '  modules: [api, ws, rtsp, mp4, webrtc]',
-        'api:', f'  listen: "127.0.0.1:{config["video_port"]}"',
-        '  static_dir: ' + json.dumps(str(destination / 'web')),
-        '  allow_paths: ["/", "/api/streams", "/api/ws", "/api/stream.mp4"]',
-        'rtsp:', '  listen: ""',  # No second RTSP listener is needed for browser playback.
-        'webrtc:', f'  listen: "127.0.0.1:{config["webrtc_port"]}"',
-        f'  candidates: ["127.0.0.1:{config["webrtc_port"]}"]', '  ice_servers: []',
-        'streams:', '  camera: ' + json.dumps(stream(config['main_path'])),
-        '  camera_leve: ' + json.dumps(stream(config['sub_path'])), '',
-    ])
+from stream_config import build_go2rtc
+from catalog import normalize, empty
 
 
 def install(config, destination, binary=None, desktop=True, autostart=None):
-    config = validate(config)
+    config = normalize(config)
     destination = destination.expanduser().absolute()
     if destination.is_symlink():
         raise ValueError('Installation directory must not be a symlink.')
@@ -164,6 +150,7 @@ def main():
     startup = parser.add_mutually_exclusive_group()
     startup.add_argument('--autostart', dest='autostart', action='store_true', default=None, help='Start services at graphical login; bookmarks then work')
     startup.add_argument('--no-autostart', dest='autostart', action='store_false', help='Disable start at graphical login')
+    parser.add_argument('--terminal-setup', action='store_true', help='Configure the first camera in the terminal instead of the browser')
     args = parser.parse_args()
     os.umask(0o077)
     if args.config:
@@ -171,6 +158,9 @@ def main():
     elif (args.install_dir/'settings.json').exists():
         config = read(args.install_dir/'settings.json')
         print('Mantendo a configuração privada existente.')
+    elif not args.terminal_setup:
+        config = empty()
+        print('Cadastre suas câmeras pelo painel após abrir o atalho.')
     else:
         config = dict(DEFAULTS)
         config['host'] = input('IP local da câmera: ').strip()
