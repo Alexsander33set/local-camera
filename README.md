@@ -75,11 +75,21 @@ No painel, abra **Gerenciar câmeras**:
 
 Os caminhos `/onvif1` e `/onvif2` e o perfil de movimento são padrões do firmware Yoosee testado, não valores universais ONVIF. Ajuste-os em **Configurações avançadas**. Descobrir uma câmera não confirma suporte ao vídeo nem autenticação. Salvar registra a configuração; o vídeo comprova se caminho, senha e codec funcionam.
 
+### Navegação, temas e avisos
+
+**Início** concentra o vídeo e os controles. **Câmeras** reúne a lista, a busca e os formulários de cada aparelho. **Preferências** contém aparência e busca automática. O caminho de navegação acima do conteúdo permite voltar ao início ou à lista, e os botões Voltar/Avançar do navegador funcionam entre essas telas. O vídeo é desconectado ao sair do Início e retomado quando você volta.
+
+Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. Somente a escolha do tema é salva no localStorage deste navegador; credenciais continuam no arquivo privado da instalação.
+
+Os avisos distinguem espera por vídeo, credenciais recusadas, caminho de fluxo inexistente, conexão recusada e formato incompatível quando o reprodutor recebe essas evidências. Mensagens desconhecidas permanecem genéricas, sem inventar a causa ou mostrar URLs com senhas. A mensagem de falta de quadros indica ausência de reprodução, não confirma que a câmera está desligada.
+
+**Verificar conexão** testa apenas a porta RTSP do aparelho já cadastrado, sem enviar senha. O resultado distingue porta acessível, conexão recusada, demora ou falha de acesso à rede. Uma porta acessível não comprova identidade, autenticação nem decodificação do vídeo. Há timeout de dois segundos e cache de dez segundos para limitar as consultas.
+
 ### Quando o IP mudar
 
 A identidade ONVIF anunciada (UUID) fica vinculada ao cadastro ao selecionar um resultado de busca. Ela permite sugerir o mesmo aparelho em outro IP, sem associar a senha simplesmente a qualquer dispositivo que ocupe o endereço antigo.
 
-Em **Gerenciar câmeras**, a opção de busca automática consulta a interface escolhida a cada minuto e mostra possíveis mudanças. Ela vem desabilitada. Para aplicar uma mudança, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
+Em **Preferências → Busca de dispositivos**, a opção de busca automática consulta a interface escolhida a cada minuto e mostra possíveis mudanças. Ela vem desabilitada. Para aplicar uma mudança, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
 
 **O UUID não é uma prova criptográfica de identidade.** Por isso, este projeto não envia automaticamente uma senha a um IP novo apenas por receber o mesmo identificador na rede. Respostas com UUID duplicado são sinalizadas e não podem ser vinculadas pela busca. Resultados expiram após dois minutos; refaça a busca se necessário.
 

@@ -35,3 +35,7 @@ O UUID ONVIF é um indício de identidade, passível de imitação. Uma mudança
 A API do cadastro omite senhas. As operações exigem Host local, token por processo, JSON de tamanho limitado e validação de Origin quando presente; requisições marcadas cross-site são recusadas. O navegador não grava senhas em localStorage. O formulário permite manter uma senha existente sem devolvê-la ao cliente. Configurações privadas são gravadas por substituição atômica com permissão 600, e cada câmera tem credenciais próprias. Excluir um cadastro não apaga eventuais cópias antigas em backups, arquivos de importação ou logs.
 
 O painel continua limitado à conta e computador locais: outros programas executados pela mesma conta podem ler os arquivos privados e acessar o go2rtc em loopback. Esta versão não adiciona acesso remoto ou autenticação multiusuário.
+
+## Diagnóstico no painel
+
+O diagnóstico exige o mesmo token e validação de origem das demais ações. Recebe apenas o ID cadastrado, nunca uma URL arbitrária, e consulta a porta RTSP configurada sem autenticar. As exceções de rede são convertidas em mensagens fixas; o painel não retorna seu texto bruto. Alertas do reprodutor usam códigos conhecidos, sem repassar o erro bruto ao aviso. A busca pontual de portas feita durante suporte não faz parte da busca automática do aplicativo.

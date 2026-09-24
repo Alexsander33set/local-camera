@@ -5,6 +5,7 @@ let busy = false, settingsBusy = false, rebind = null;
 const moveButtons = [...document.querySelectorAll('.move')];
 function message(selector, text, error = false) {
   $(selector).textContent = text;
+  if (selector === '#settings-status') $(selector).hidden = !text;
   $(selector).classList.toggle('error', error);
 }
 async function command(action, data = {}) {
@@ -23,30 +24,93 @@ function setBusy(value) {
   $('#camera-select').disabled = value || !catalog?.cameras.length;
   $('#stop').disabled = !token || !camera()?.ptz_enabled;
 }
+let connectionTimer = null;
+function connection(title, detail, severity='warning') {
+  $('#connection-title').textContent = title;
+  $('#connection-detail').textContent = detail;
+  $('#connection-alert').dataset.severity = severity;
+  $('#connection-alert').hidden = page() !== 'home' || !camera();
+}
+function videoFailure(code) {
+  const messages = {
+    authentication:['A câmera recusou as credenciais','Confira o usuário e a senha RTSP/NVR nas configurações desta câmera.'],
+    path:['O fluxo de vídeo não foi encontrado','Confira os caminhos Principal e Leve nas configurações avançadas.'],
+    refused:['A câmera recusou a conexão','Verifique se RTSP/NVR está habilitado e se a porta configurada está correta.'],
+    unreachable:['Não foi possível alcançar a câmera','Ela pode estar desligada, isolada da rede ou com outro IP. Use Verificar conexão ou Atualizar endereço.'],
+    codec:['O formato do vídeo não foi aceito','Experimente outra qualidade ou modo de reprodução e confira o suporte H.264 do navegador.'],
+    unknown:['A transmissão não pôde iniciar','A causa ainda não foi identificada. Verifique a conexão e as configurações desta câmera.']
+  };
+  clearTimeout(connectionTimer);
+  connection(...(messages[code] || messages.unknown), 'error');
+}
+$('#diagnose').addEventListener('click', async event => {
+  if (!camera()) return;
+  const id = selected, host = camera().host, el = event.currentTarget;
+  el.disabled = true; connection('Verificando conexão','Consultando somente a porta da câmera cadastrada…');
+  try {
+    const result = await command('diagnose',{id});
+    if (id === selected && host === camera()?.host) connection(result.code === 'port_open' ? 'A porta da câmera está acessível' : 'A câmera não está acessível', result.message, result.code === 'port_open' ? 'info' : 'error');
+  } catch { connection('Não foi possível verificar','O painel não respondeu. Abra novamente pelo atalho.','error'); }
+  finally { el.disabled = false; }
+});
+$('#connection-rebind').addEventListener('click', () => { if (camera()) startRebind(camera()); });
 function reloadVideo() {
   const current = camera();
-  if (!current) { $('#video').src = 'about:blank'; return; }
+  clearTimeout(connectionTimer);
+  if (page() !== 'home' || !current) { $('#video').src = 'about:blank'; return; }
+  connection('Conectando à câmera', 'Aguardando o primeiro quadro de vídeo.');
+  connectionTimer = setTimeout(() => connection('Ainda sem vídeo', 'Não houve confirmação de reprodução. Verifique a conexão, as credenciais e o endereço da câmera.'), 15000);
   const source = current.id + ($('#quality').value === 'camera_leve' ? '_leve' : '');
   const mode = $('#playback').value;
-  $('#video').src = '__VIDEO_ORIGIN__/' + (mode === 'fast' ? 'stream.html?mode=mse&src=' : 'player.html?mode=' + mode + '&src=') + encodeURIComponent(source);
+  $('#video').src = '__VIDEO_ORIGIN__/player.html?mode=' + mode + '&src=' + encodeURIComponent(source);
   message('#video-status', mode === 'stable' ? 'Preparando reserva de vídeo…' : 'Conectando ao vídeo…');
 }
 function showCamera(reload = true) {
   const current = camera();
-  $('#camera-view').hidden = !current;
-  $('#empty-state').hidden = !!current;
+  $('#camera-view').hidden = !current || page() !== 'home';
+  $('#empty-state').hidden = !!current || page() !== 'home';
   $('#camera-address').textContent = current?.host || '';
   $('#camera-firmware').textContent = current?.firmware || '';
   message('#status', current?.ptz_enabled ? 'Controles prontos. Esc também envia uma parada.' : 'Movimento desativado para esta câmera.');
   setBusy(busy);
   if (reload) reloadVideo();
 }
-function settings(open) {
-  $('#settings-panel').hidden = !open;
-  $('#manage').setAttribute('aria-expanded', String(open));
-  if (open) $('#settings-title').scrollIntoView({block: 'start'});
-  else { $('#camera-password').value = ''; $('#manage').focus(); }
+function page() { return ['home','cameras','cameras/discover','cameras/edit','preferences'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home'; }
+function navigate(target) { if (page() === target) route(); else location.hash = target; }
+function settings(open) { navigate(open ? 'cameras' : 'home'); }
+function route() {
+  const current = page();
+  document.title = current === 'home' ? 'Câmera local' : (current === 'preferences' ? 'Preferências' : 'Câmeras') + ' · Câmera local';
+  $('#settings-panel').hidden = !current.startsWith('cameras');
+  $('#preferences-panel').hidden = current !== 'preferences';
+  $('.camera-bar').hidden = current !== 'home';
+  $('#camera-list-screen').hidden = current !== 'cameras';
+  $('#discovery-screen').hidden = current !== 'cameras/discover';
+  $('#editor-screen').hidden = current !== 'cameras/edit';
+  const titles = {'home':'', 'cameras':'Câmeras', 'cameras/discover':'Buscar na rede', 'cameras/edit':'Configurar câmera', 'preferences':'Preferências'};
+  $('#breadcrumb-current').textContent = current === 'home' ? '' : ' / ' + titles[current];
+  $('#breadcrumb-section').hidden = !current.startsWith('cameras/');
+  $('#settings-title').textContent = titles[current] || 'Câmeras';
+  document.querySelectorAll('[data-page]').forEach(link => {
+    if (current === link.dataset.page || current.startsWith(link.dataset.page + '/')) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  });
+  $('#manage').setAttribute('aria-expanded', String(current.startsWith('cameras')));
+  if (current !== 'cameras/edit') $('#camera-password').value = '';
+  showCamera();
+  $('#connection-alert').hidden = current !== 'home' || !camera();
+  const focusTarget = current === 'cameras/edit' ? ($('#rebind-panel').hidden ? $('#camera-name') : $('#rebind-host')) : current === 'preferences' ? $('#preferences-title') : current.startsWith('cameras') ? $('#settings-title') : $('#camera-select');
+  if (focusTarget) { if (/^H[1-6]$/.test(focusTarget.tagName)) focusTarget.tabIndex = -1; focusTarget.focus({preventScroll:true}); }
 }
+window.addEventListener('hashchange', route);
+const mediaTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+function applyTheme() {
+  document.documentElement.dataset.theme = $('#theme').value === 'system' ? (mediaTheme?.matches ? 'dark' : 'light') : $('#theme').value;
+}
+try { const saved = localStorage.getItem('camera-local-theme'); if (['light','dark','system'].includes(saved)) $('#theme').value = saved; } catch {}
+applyTheme();
+$('#theme').addEventListener('change', () => { applyTheme(); try { localStorage.setItem('camera-local-theme', $('#theme').value); } catch {} });
+mediaTheme?.addEventListener('change', applyTheme);
 function option(label, value) { const el = document.createElement('option'); el.textContent = label; el.value = value; return el; }
 function button(label, callback) { const el = document.createElement('button'); el.type = 'button'; el.textContent = label; el.addEventListener('click', callback); return el; }
 function paragraph(text) { const el = document.createElement('p'); el.textContent = text; return el; }
@@ -60,6 +124,9 @@ function render(data, reload = false) {
   const network = $('#network').value || data.discovery_interface;
   $('#network').replaceChildren(option('Escolha a rede…', ''), ...data.networks.map(n => option(`${n.name} · ${n.network}`, n.name)));
   $('#network').value = network;
+  const preferenceNetwork = $('#preference-network').value || data.discovery_interface;
+  $('#preference-network').replaceChildren(option('Escolha a rede…', ''), ...data.networks.map(n => option(`${n.name} · ${n.network}`, n.name)));
+  $('#preference-network').value = preferenceNetwork;
   const registered = $('#registered'); registered.replaceChildren();
   for (const c of data.cameras) {
     const li = document.createElement('li');
@@ -109,7 +176,7 @@ function edit(current = null, found = null) {
   $('#password-hint').textContent = current ? 'Deixe em branco para manter a senha salva. Para trocar o IP, use Atualizar endereço.' : 'Use a senha RTSP/NVR de acesso local da câmera.';
   message('#identity-hint', found?.identity ? `Identificador anunciado: ${found.identity}` : (current?.identity || 'Cadastro manual: a identificação poderá ser vinculada depois pela busca.'));
   message('#settings-status', '');
-  settings(true); $('#camera-name').focus();
+  navigate('cameras/edit'); $('#camera-name').focus();
 }
 async function mutation(buttonEl, task) {
   if (settingsBusy) return;
@@ -121,7 +188,7 @@ async function mutation(buttonEl, task) {
     if (result.camera_id) selected = result.camera_id;
     render(result.catalog, true);
     if (result.camera_id) edit(camera());
-    message('#settings-status', result.warning || 'Configuração salva. O vídeo será reconectado.');
+    message('#settings-status', result.warning || 'Configuração salva.');
     editRevision = catalog.revision;
   } catch (error) { message('#settings-status', error.name === 'TimeoutError' ? 'A operação demorou. Atualize a lista para conferir se foi salva antes de repetir.' : error.message, true); }
   finally { settingsBusy = false; buttonEl.disabled = false; }
@@ -140,7 +207,7 @@ function startRebind(current, found = null) {
   $('#rebind-description').textContent = `${current.name}: endereço salvo ${current.host}. ${found?.identity ? 'Identificador anunciado: ' + found.identity : 'Confirme o novo endereço diretamente no aparelho ou no roteador.'}`;
   $('#rebind-host').value = found?.host || ''; $('#rebind-host').readOnly = !!found;
   $('#rebind-confirm').checked = false;
-  settings(true); $('#rebind-host').focus(); $('#rebind-panel').scrollIntoView({block: 'nearest'});
+  navigate('cameras/edit'); $('#rebind-host').focus(); $('#rebind-panel').scrollIntoView({block: 'nearest'});
 }
 $('#apply-rebind').addEventListener('click', event => {
   if (!rebind) return;
@@ -157,11 +224,12 @@ $('#discover').addEventListener('click', async event => {
   catch (error) { message('#discovery-status', error.message, true); }
   finally { el.disabled = false; }
 });
-$('#save-preferences').addEventListener('click', event => mutation(event.currentTarget, () => command('preferences', {revision: catalog.revision, auto_discovery: $('#auto-discovery').checked, interface: $('#network').value})));
+$('#save-preferences').addEventListener('click', event => mutation(event.currentTarget, () => command('preferences', {revision: catalog.revision, auto_discovery: $('#auto-discovery').checked, interface: $('#preference-network').value})));
 $('#cancel-rebind').addEventListener('click', () => edit());
 $('#add-manual').addEventListener('click', () => edit());
 $('#cancel-edit').addEventListener('click', () => edit());
-$('#manage').addEventListener('click', () => settings($('#settings-panel').hidden));
+$('#manage').addEventListener('click', () => navigate('cameras'));
+$('#open-discovery').addEventListener('click', () => navigate('cameras/discover'));
 $('#close-settings').addEventListener('click', () => settings(false));
 $('#camera-select').addEventListener('change', () => { selected = $('#camera-select').value; showCamera(); });
 for (const selector of ['#quality', '#playback']) $(selector).addEventListener('change', reloadVideo);
@@ -178,11 +246,20 @@ $('#stop').addEventListener('click', async () => {
   try { const result = await command('stop', {id: selected}); message('#status', result.acknowledged ? 'Parada confirmada.' : 'Parada enviada. Confira o vídeo; este firmware não retorna confirmação.'); }
   catch (error) { message('#status', 'Não foi possível enviar a parada. Confira a conexão com a câmera.', true); }
 });
-window.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.target.closest('#settings-panel')) { event.preventDefault(); $('#stop').click(); } });
+window.addEventListener('keydown', event => { if (event.key === 'Escape' && page() === 'home' && !event.target.closest('#settings-panel')) { event.preventDefault(); $('#stop').click(); } });
 window.addEventListener('message', event => {
   if (event.origin !== '__VIDEO_ORIGIN__' || event.source !== $('#video').contentWindow) return;
+  if (event.data?.type === 'camera-video-failure') videoFailure(event.data.code);
   if (event.data?.type === 'camera-video-metrics' && token) command('playback', event.data.stats).catch(() => {});
-  if (event.data?.type === 'camera-video-status' && typeof event.data.text === 'string') message('#video-status', event.data.text);
+  if (event.data?.type === 'camera-video-status' && typeof event.data.text === 'string') {
+    message('#video-status', event.data.text);
+    if (!event.data.text) { clearTimeout(connectionTimer); $('#connection-alert').hidden = true; }
+    else if (event.data.text === 'Aguardando vídeo…') {
+      clearTimeout(connectionTimer);
+      connectionTimer = setTimeout(() => connection('O vídeo está demorando a continuar', 'A transmissão ficou sem novos quadros. Verifique a conexão ou tente Reconectar vídeo.'), 8000);
+    }
+    else if (event.data.text === 'Vídeo pausado') { clearTimeout(connectionTimer); connection('Vídeo pausado', 'Use o controle de reprodução no vídeo para continuar.', 'info'); }
+  }
 });
 async function refresh() {
   const response = await fetch('/api/catalog', {headers: {'X-Camera-Token': token}, signal: AbortSignal.timeout(8000)});
@@ -195,7 +272,8 @@ async function refresh() {
     token = (await response.json()).csrf;
     const data = await refresh(); render(data, true); editRevision = data.revision;
     $('#auto-discovery').checked = data.auto_discovery;
-    if (!data.cameras.length) edit();
+    if (!data.cameras.length && page() === 'home') navigate('cameras');
+    route();
     setInterval(async () => { if (!settingsBusy && !busy) try { render(await refresh()); } catch { message('#change-notice', 'Conexão com o painel perdida. Recarregue a página.'); } }, 30000);
   } catch (error) { settings(true); message('#settings-status', 'Não foi possível conectar ao painel. Abra novamente pelo atalho Câmera local.', true); }
 })();

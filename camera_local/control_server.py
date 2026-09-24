@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from manager import Manager
+from diagnostics import check as diagnose
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get('CAMERA_LOCAL_CONFIG', BASE/'settings.json'))
 MANAGER = Manager(CONFIG_PATH)
@@ -75,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, {"error": "Origem não permitida."})
         if not secrets.compare_digest(self.headers.get("X-Camera-Token", ""), TOKEN):
             return self.respond(403, {"error": "Atualize a página para continuar."})
-        if self.path not in ("/api/move", "/api/stop", "/api/playback", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences"):
+        if self.path not in ("/api/move", "/api/stop", "/api/playback", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences", "/api/diagnose"):
             return self.respond(404, {"error": "Não encontrado."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -91,6 +92,10 @@ class Handler(BaseHTTPRequestHandler):
                 PLAYBACK.append({"received": time.time(), **{k:v for k,v in body.items() if k in allowed}})
                 return self.respond(200, {"ok": True})
             action = self.path.removeprefix('/api/')
+            if action == 'diagnose':
+                with MANAGER.lock:
+                    camera = dict(MANAGER.camera(body.get('id')))
+                return self.respond(200, {'ok': True, **diagnose(camera)})
             if action == 'discover':
                 return self.respond(200, {'ok': True, 'catalog': MANAGER.scan(body.get('interface'))})
             if action in ('save', 'remove', 'rebind', 'preferences'):

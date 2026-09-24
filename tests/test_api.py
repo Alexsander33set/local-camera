@@ -37,7 +37,7 @@ class ApiTests(unittest.TestCase):
         return status,json.loads(data)
 
     def test_all_mutations_reject_missing_token_cross_origin_and_cross_site(self):
-        for path in ('save','remove','rebind','preferences','discover','move','stop'):
+        for path in ('save','remove','rebind','preferences','discover','move','stop','diagnose'):
             for headers in ({}, {'X-Camera-Token':self.module.TOKEN,'Origin':'https://attacker.invalid'},
                             {'X-Camera-Token':self.module.TOKEN,'Sec-Fetch-Site':'cross-site'}):
                 with self.subTest(path=path, headers=headers):
@@ -70,3 +70,12 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(self.request('POST','/api/stop',{'id':'camera'},headers)[0],200)
                 stop.assert_called_once()
             finally:self.manager.lock.release()
+
+    def test_diagnostics_only_accept_registered_camera_ids(self):
+        headers={'X-Camera-Token':self.module.TOKEN,'Content-Type':'application/json'}
+        with patch.object(self.module,'diagnose',return_value={'code':'port_open','message':'fixture'}) as check:
+            self.assertEqual(self.request('POST','/api/diagnose',{'id':'missing','host':'8.8.8.8'},headers)[0],400)
+            check.assert_not_called()
+            status,_=self.request('POST','/api/diagnose',{'id':'camera'},headers)
+            self.assertEqual(status,200)
+            self.assertEqual(check.call_args.args[0]['host'],config()['host'])

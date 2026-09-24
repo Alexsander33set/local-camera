@@ -1,17 +1,26 @@
-import {VideoRTC} from './video-rtc-stable.js';
+function failureCode(text){
+ if(/401|unauthorized|authentication failed/i.test(text))return 'authentication';
+ if(/404|not found/i.test(text))return 'path';
+ if(/refused/i.test(text))return 'refused';
+ if(/timeout|timed out|no route|unreachable/i.test(text))return 'unreachable';
+ if(/codec|unsupported|not supported/i.test(text))return 'codec';
+ return 'unknown';
+}
+const params=new URLSearchParams(location.search);
+const {VideoRTC}=await import(params.get('mode')==='fast'?'./video-rtc.js':'./video-rtc-stable.js');
 class CameraVideo extends VideoRTC {
  onopen(){
   this.lastError='';
   this.ws.addEventListener('message',event=>{
    if(typeof event.data!=='string')return;
-   try{const msg=JSON.parse(event.data);if(msg.type==='error')this.lastError=String(msg.value).replace(/rtsp:\/\/[^@\s]+@/g,'rtsp://[redacted]@').slice(0,300);}catch{}
+   try{const msg=JSON.parse(event.data);if(msg.type==='error'){this.lastError=String(msg.value).replace(/rtsp:\/\/[^@\s]+@/g,'rtsp://[redacted]@').slice(0,300);parent.postMessage({type:'camera-video-failure',code:failureCode(this.lastError)},'__PANEL_ORIGIN__');}}catch{}
   });
   return super.onopen();
  }
 }
 customElements.define('camera-video',CameraVideo);
-const params=new URLSearchParams(location.search);
-const source=params.get('src')==='camera_leve'?'camera_leve':'camera';
+const requestedSource=params.get('src') || 'camera';
+const source=/^[a-z][a-z0-9_]{0,44}$/.test(requestedSource)?requestedSource:'camera';
 const player=document.createElement('camera-video');
 const rtc=params.get('mode')==='webrtc';
 player.mode=rtc?'webrtc':'mse';player.media='video';player.background=true;player.RECONNECT_TIMEOUT=3000;
@@ -28,7 +37,7 @@ player.video.addEventListener('pause',()=>report('Vídeo pausado'));
 let tick=0;
 const timer=setInterval(async()=>{
  const now=performance.now();
- if(player.video.currentTime!==lastTime){lastTime=player.video.currentTime;lastProgress=now;if(!player.video.paused)report('');}
+ if(player.video.currentTime!==lastTime){lastTime=player.video.currentTime;lastProgress=now;if(!player.video.paused&&player.video.readyState>=2)report('');}
  if(!player.video.paused&&now-lastProgress>12000&&now-lastRecovery>15000){
   lastRecovery=now;lastProgress=now;report('Recuperando transmissão…');
   if(player.ws)player.ws.close();

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('../camera_local/index.html', import.meta.url), 'utf8');
 const script = readFileSync(new URL('../camera_local/app.js', import.meta.url), 'utf8').replaceAll('__VIDEO_ORIGIN__', 'http://127.0.0.1:1984');
 const defaults = {host:'192.168.50.20', username:'admin',name:'Entrada',id:'camera',identity:'',rtsp_port:554,onvif_port:5000,main_path:'/onvif1',sub_path:'/onvif2',ptz_enabled:false,ptz_path:'/onvif/deviceio_service',profile:'IPCProfilesToken1',step_seconds:.8,firmware:'fixture'};
-async function tick() { for (let n=0;n<4;n++) await new Promise(setImmediate); }
+async function tick() { for (let n=0;n<4;n++) await new Promise(resolve => setTimeout(resolve, 0)); }
 async function setup(cameras = []) {
   const dom = new JSDOM(html, {url:'http://127.0.0.1:1985/', runScripts:'outside-only'});
   const w = dom.window, calls = [];
@@ -37,6 +37,7 @@ test('first run opens setup without starting a stream; saving clears the passwor
     assert.equal(t.$('#settings-panel').hidden,false);
     assert.equal(t.$('#camera-view').hidden,true);
     assert.equal(t.$('#video').getAttribute('src'),'about:blank');
+    t.$('#add-manual').click();await tick();
     t.$('#camera-name').value = 'Entrada';t.$('#camera-host').value='192.168.50.20';
     t.$('#camera-password').value='fixture-password';t.$('#confirm-credentials').checked=true;
     t.$('#camera-form').requestSubmit(t.$('button[type=submit]')); await tick();
@@ -45,6 +46,8 @@ test('first run opens setup without starting a stream; saving clears the passwor
     assert.equal(request.body.camera.password,'fixture-password');
     assert.equal(t.$('#camera-password').value,'');
     assert.equal(t.$('#camera-select').value,'cam_new');
+    assert.equal(t.$('#video').src,'about:blank');
+    t.w.location.hash='home';await tick();
     assert.match(t.$('#video').src,/src=cam_new$/);
     assert.equal(t.w.localStorage.length,0);
   } finally {t.dom.window.close();}
@@ -87,4 +90,38 @@ test('discovery suggests a changed address but does not reuse credentials automa
     assert.equal(t.$('#rebind-confirm').checked,false);
     assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
   } finally {t.dom.window.close();}
+});
+
+test('navigation separates cameras and preferences; breadcrumb returns home', async () => {
+ const t = await setup([{...defaults}]);
+ try {
+  t.w.location.hash='preferences';await tick();
+  assert.equal(t.$('#preferences-panel').hidden,false);
+  assert.equal(t.$('#settings-panel').hidden,true);
+  assert.equal(t.$('#camera-view').hidden,true);
+  assert.equal(t.$('#video').src,'about:blank');
+  t.w.location.hash='cameras';await tick();
+  assert.equal(t.$('#camera-list-screen').hidden,false);
+  assert.equal(t.$('#editor-screen').hidden,true);
+  t.$('#open-discovery').click();await tick();
+  assert.equal(t.$('#discovery-screen').hidden,false);
+  assert.equal(t.$('#breadcrumb-section').hidden,false);
+  t.$('.breadcrumbs a').click();await tick();
+  assert.equal(t.$('#camera-view').hidden,false);
+  assert.match(t.$('#video').src,/src=camera$/);
+ } finally {t.dom.window.close();}
+});
+
+test('theme persists only appearance; classified errors show no raw server data', async () => {
+ const t = await setup([{...defaults}]);
+ try {
+  t.$('#theme').value='dark';t.$('#theme').dispatchEvent(new t.w.Event('change'));
+  assert.equal(t.w.document.documentElement.dataset.theme,'dark');
+  assert.equal(t.w.localStorage.getItem('camera-local-theme'),'dark');
+  t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'http://127.0.0.1:1984',source:t.$('#video').contentWindow,data:{type:'camera-video-failure',code:'authentication'}}));
+  assert.equal(t.$('#connection-alert').hidden,false);
+  assert.match(t.$('#connection-title').textContent,/credenciais/);
+  t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://evil.invalid',source:t.$('#video').contentWindow,data:{type:'camera-video-failure',code:'path'}}));
+  assert.match(t.$('#connection-title').textContent,/credenciais/);
+ } finally {t.dom.window.close();}
 });

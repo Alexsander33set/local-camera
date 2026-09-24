@@ -3,6 +3,7 @@
   "app.js",
   "catalog.py",
   "control_server.py",
+  "diagnostics.py",
   "discovery.py",
   "index.html",
   "manager.py",
