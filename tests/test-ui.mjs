@@ -123,5 +123,7 @@ test('theme persists only appearance; classified errors show no raw server data'
   assert.match(t.$('#connection-title').textContent,/credenciais/);
   t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://evil.invalid',source:t.$('#video').contentWindow,data:{type:'camera-video-failure',code:'path'}}));
   assert.match(t.$('#connection-title').textContent,/credenciais/);
+  t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'http://127.0.0.1:1984',source:t.$('#video').contentWindow,data:{type:'camera-video-failure',code:'__proto__'}}));
+  assert.match(t.$('#connection-detail').textContent,/não foi identificada/);
  } finally {t.dom.window.close();}
 });

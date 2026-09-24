@@ -41,7 +41,7 @@ function videoFailure(code) {
     unknown:['A transmissão não pôde iniciar','A causa ainda não foi identificada. Verifique a conexão e as configurações desta câmera.']
   };
   clearTimeout(connectionTimer);
-  connection(...(messages[code] || messages.unknown), 'error');
+  connection(...(typeof code === 'string' && Object.hasOwn(messages, code) ? messages[code] : messages.unknown), 'error');
 }
 $('#diagnose').addEventListener('click', async event => {
   if (!camera()) return;
