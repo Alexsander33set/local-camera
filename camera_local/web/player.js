@@ -23,7 +23,7 @@ const requestedSource=params.get('src') || 'camera';
 const source=/^[a-z][a-z0-9_]{0,44}$/.test(requestedSource)?requestedSource:'camera';
 const player=document.createElement('camera-video');
 const rtc=params.get('mode')==='webrtc';
-player.mode=rtc?'webrtc':'mse';player.media='video';player.background=true;player.RECONNECT_TIMEOUT=3000;
+player.mode=rtc?'webrtc':'mse';player.media='video,audio';player.background=true;player.RECONNECT_TIMEOUT=3000;
 player.pcConfig={iceServers:[]};
 player.src=new URL('/api/ws?src='+source,location.href);
 document.body.append(player);

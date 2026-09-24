@@ -33,7 +33,7 @@ test('original mode uses original buffer implementation but shares status report
 test('player returns to buffered live edge on panel command',async()=>{
  const p=await player('mode=stable&src=camera');
  try{
-  assert.equal(p.element.media,'video');
+  assert.equal(p.element.media,'video,audio');
   Object.defineProperty(p.element.video,'buffered',{value:{length:1,start:()=>0,end:()=>10}});
   p.w.dispatchEvent(new p.w.MessageEvent('message',{origin:'__PANEL_ORIGIN__',source:p.w.parent,data:{type:'camera-video-live'}}));
   assert.equal(p.element.video.currentTime,8);
