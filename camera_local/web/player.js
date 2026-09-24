@@ -34,6 +34,18 @@ player.video.addEventListener('playing',()=>{lastProgress=performance.now();repo
 player.video.addEventListener('waiting',()=>report('Aguardando vídeo…'));
 player.video.addEventListener('error',()=>report('Reconectando vídeo…'));
 player.video.addEventListener('pause',()=>report('Vídeo pausado'));
+window.addEventListener('message',event=>{
+ if(event.origin!=='__PANEL_ORIGIN__'||event.source!==parent||event.data?.type!=='camera-video-live')return;
+ const video=player.video;
+ if(rtc){if(video.paused)player.play();return;}
+ const ranges=video.buffered;
+ if(ranges.length){
+  const end=ranges.end(ranges.length-1);
+  const target=Math.max(ranges.start(ranges.length-1),end-(params.get('mode')==='stable'?2:0.3));
+  if(Number.isFinite(target))video.currentTime=target;
+ }
+ if(video.paused)player.play();
+});
 let tick=0;
 const timer=setInterval(async()=>{
  const now=performance.now();

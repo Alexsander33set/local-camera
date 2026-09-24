@@ -220,7 +220,7 @@ async function remove(current) {
 }
 $('#discover').addEventListener('click', async event => {
   const el = event.currentTarget; el.disabled = true; message('#discovery-status', 'Buscando câmeras nesta rede…');
-  try { const result = await command('discover', {interface: $('#network').value}); render(result.catalog); message('#discovery-status', catalog.discovered.length ? `${catalog.discovered.length} dispositivo(s) encontrado(s). Nenhuma senha foi enviada.` : 'Nenhuma resposta ONVIF. Confira a rede e a descoberta da câmera, ou cadastre pelo IP.'); }
+  try { const result = await command('discover', {interface: $('#network').value}); render(result.catalog); message('#discovery-status', catalog.discovered.length ? `${catalog.discovered.length} dispositivo(s) encontrado(s), incluindo os já cadastrados. Nenhuma senha foi enviada.` : 'Nenhuma câmera respondeu à busca ONVIF nesta tentativa, inclusive as já cadastradas. Você ainda pode cadastrar pelo IP.'); }
   catch (error) { message('#discovery-status', error.message, true); }
   finally { el.disabled = false; }
 });
@@ -234,6 +234,9 @@ $('#close-settings').addEventListener('click', () => settings(false));
 $('#camera-select').addEventListener('change', () => { selected = $('#camera-select').value; showCamera(); });
 for (const selector of ['#quality', '#playback']) $(selector).addEventListener('change', reloadVideo);
 $('#reload').addEventListener('click', reloadVideo);
+$('#live').addEventListener('click', () => {
+  if (page() === 'home' && camera()) $('#video').contentWindow.postMessage({type:'camera-video-live'}, '__VIDEO_ORIGIN__');
+});
 moveButtons.forEach(el => el.addEventListener('click', async () => {
   if (busy || !camera()) return;
   const id = selected; setBusy(true); message('#status', 'Enviando movimento…');

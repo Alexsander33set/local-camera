@@ -8,9 +8,10 @@ async function player(query) {
  const dom = new JSDOM('<div id="message"></div>',{url:'http://127.0.0.1:1984/player.html?'+query,runScripts:'outside-only'});
  const w = dom.window;let imported;const messages=[];
  class TestRTC extends w.HTMLElement {
-  constructor(){super();this.video=w.document.createElement('video');this.wsState=3;}
+  constructor(){super();this.video=w.document.createElement('video');this.wsState=3;this.plays=0;}
   onopen(){return true;}
   ondisconnect(){}
+  play(){this.plays++;}
  }
  w.importPlayer=async path=>{imported=path;return {VideoRTC:TestRTC};};
  w.postMessage=message=>messages.push(message);
@@ -28,6 +29,16 @@ test('original mode uses original buffer implementation but shares status report
  const p=await player('mode=fast&src=cam_test');
  try{assert.equal(p.imported,'./video-rtc.js');assert.equal(p.element.mode,'mse');}
  finally{p.w.close();}
+});
+test('player returns to buffered live edge on panel command',async()=>{
+ const p=await player('mode=stable&src=camera');
+ try{
+  assert.equal(p.element.media,'video');
+  Object.defineProperty(p.element.video,'buffered',{value:{length:1,start:()=>0,end:()=>10}});
+  p.w.dispatchEvent(new p.w.MessageEvent('message',{origin:'__PANEL_ORIGIN__',source:p.w.parent,data:{type:'camera-video-live'}}));
+  assert.equal(p.element.video.currentTime,8);
+  assert.equal(p.element.plays,1);
+ }finally{p.w.close();}
 });
 test('server error is classified without exposing raw credentials to the alert',async()=>{
  const p=await player('src=cam_test');

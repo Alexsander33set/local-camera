@@ -8,6 +8,7 @@ Vídeo de câmeras RTSP e controles de movimento no navegador, sem depender do a
 
 - Cadastro de até 16 câmeras, com seleção no painel, credenciais e controles separados.
 - Descoberta ONVIF na interface de rede escolhida, sem enviar senhas.
+- **Ir ao vivo** retorna à parte mais recente do buffer após uma pausa ou atraso. Áudio ainda não é reproduzido pelo painel.
 - Avisos de possível mudança de IP, com confirmação antes de reutilizar credenciais.
 - Vídeo principal e fluxo de menor resolução, usando go2rtc.
 - Reprodução MSE com reserva inicial de aproximadamente dois segundos.
