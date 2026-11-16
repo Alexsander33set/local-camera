@@ -14,6 +14,7 @@ from yoosee_control import Client as YooseeClient, load_pairings
 from yoosee_sd import list_page
 from yoosee_talk import TalkService
 from yoosee_audio import available as audio_available
+from recordings import Recordings
 from settings import read, write, DEFAULTS
 from stream_config import write_go2rtc
 
@@ -27,6 +28,7 @@ class Manager:
         self.scan_lock = threading.Lock()
         self.light_lock = threading.Lock()
         self.talk_service = TalkService()
+        self.recordings = Recordings(self.path.parent / "recordings-cache")
         self.revision = 0
         self.results = {}
         self.scan_time = 0
@@ -120,9 +122,21 @@ class Manager:
             with YooseeClient(camera, profile) as client:
                 result = list_page(client, body.get('start_ms'), body.get('end_ms'),
                                    body.get('page', 0), body['kind'] == 'dates')
+            if body['kind'] == 'files':
+                result['entries'] = self.recordings.remember(camera, result['entries'])
             return {'ok': True, 'id': camera['id'], **result}
         finally:
             self.light_lock.release()
+
+    def sd_media(self, body):
+        if body.get('action') != 'start':
+            return self.recordings.action(body)
+        with self.lock:
+            camera = copy.deepcopy(self.camera(body.get('id')))
+            profile = load_pairings(self.path.parent/'yoosee-pairings.json').get(camera.get('yoosee_id', ''))
+            if profile is None:
+                raise ValueError('A câmera ainda não tem vínculo Yoosee local.')
+            return self.recordings.start(camera, profile, body.get('recording_id'))
 
     def talk(self, body):
         if body.get('action') != 'start':
@@ -143,6 +157,7 @@ class Manager:
     def persist(self, config, restart=True):
         config = normalize(config)
         self.talk_service.cancel()
+        self.recordings.reset()
         old = self.config
         try:
             write(self.path, config)
@@ -277,6 +292,7 @@ class Manager:
         while True:
             time.sleep(60)
             try:
+                self.recordings.cleanup()
                 self.automatic_scan()
             except Exception:
                 with self.lock:

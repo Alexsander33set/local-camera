@@ -39,7 +39,7 @@ class ApiTests(unittest.TestCase):
         return status,json.loads(data)
 
     def test_all_mutations_reject_missing_token_cross_origin_and_cross_site(self):
-        for path in ('save','remove','rebind','preferences','discover','move','stop','spotlight','sd-list','talk','diagnose','session','events','playback'):
+        for path in ('save','remove','rebind','preferences','discover','move','stop','spotlight','sd-list','sd-media','talk','diagnose','session','events','playback'):
             for headers in ({}, {'X-Camera-Token':self.module.TOKEN,'Origin':'https://attacker.invalid'},
                             {'X-Camera-Token':self.module.TOKEN,'Sec-Fetch-Site':'cross-site'}):
                 with self.subTest(path=path, headers=headers):
@@ -118,3 +118,28 @@ class ApiTests(unittest.TestCase):
         self.assertIn('timeout',text)
         self.assertNotIn('fixture-secret',text)
         self.assertEqual(self.request('GET','/api/logs/export')[0],403)
+
+    def test_sd_media_auth_routing_and_private_binary_response(self):
+        import io
+        headers = {'X-Camera-Token':self.module.TOKEN, 'Content-Type':'application/json'}
+        body = {'id':'camera', 'action':'start', 'recording_id':'a'*32}
+        with patch.object(self.manager, 'sd_media', return_value={'ok':True}) as handle:
+            self.assertEqual(self.request('POST', '/api/sd-media', body, headers)[0], 200)
+            handle.assert_called_once_with(body)
+        url = '/api/sd-file/' + 'b'*32
+        with patch.object(self.manager.recordings, 'open_file') as open_file:
+            self.assertEqual(self.request('GET', url)[0], 403)
+            self.assertEqual(self.request('GET', url, headers={**headers,'Host':'other.invalid'})[0], 403)
+            open_file.assert_not_called()
+        with patch.object(self.manager.recordings, 'open_file', return_value=(io.BytesIO(b'private'), 7, 'gravacao-fixture.mp4')):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
+            conn.request('GET', url, headers=headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b'private')
+            self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+            self.assertEqual(response.getheader('Content-Type'), 'video/mp4')
+            self.assertIn('attachment;', response.getheader('Content-Disposition'))
+            conn.close()
+        self.assertEqual(self.request('GET', '/api/sd-file/../settings.json', headers=headers)[0], 404)
+        self.assertEqual(self.request('POST', '/api/sd-media', body, headers)[0], 400)

@@ -306,6 +306,30 @@ O interfone permanece **experimental**, validado no firmware 37.00.14. Cada fala
 
 O navegador encerra a captura ao parar, trocar de câmera/rota, ocultar a aba, perder foco ou atingir o limite. Parada de mídia e CLOSE usam canais separados; falhas de rede/processo ainda podem impedir confirmação. A recepção de som continua no player de vídeo, com seu atraso. Não foram validados cancelamento de eco em todos os navegadores, estabilidade de dias/semanas, funcionamento sem internet após expiração do vínculo, nem outros modelos.
 
-**Reprodução e download do cartão SD ainda não estão implementados.** A descoberta por identidade, spotlight e consultas paginadas do SD permanecem disponíveis.
+**Situação ao concluir o interfone:** reprodução e download SD ainda estavam pendentes; veja a continuação abaixo. A descoberta por identidade, spotlight e consultas paginadas do SD permanecem disponíveis.
 
 Validação final desta etapa: **92 testes Python**, **32 testes Node** e checks do player aprovados; `git diff --check` sem erros. Os testes novos cobrem enquadramento/checagem MTP, separação dos canais, ordenação/duplicação, correlação da sessão, limites de fila, descarte por atraso, parada por inatividade/duração, limpeza após falhas, autorização HTTP, permissão negada/cancelada no navegador e respostas atrasadas após navegação. A conferência dos fontes não encontrou os valores privados do vínculo.
+
+
+## Continuação: arquivo SD original por MTP (16/11/2026)
+
+O SDK PC separa playback (conexão tipo 2) de `PlaybackFileDownloader` (FILE_DOWNLOAD, tipo 6). A implementação usa o segundo caminho para obter um MP4 original completo e então reproduzi-lo no navegador. Não precisa reutilizar a sessão do Android nem usar RTSP para ler o cartão.
+
+Na DLL verificada, `PlaybackFileDownloader::Impl::start` está em VA `0x180091890`, `set_opt_conn_params` em `0x180091790`, `on_rcv_file_info` em `0x180091040` e `on_rcv_file_data` em `0x1800909f0`. O tipo PDB `__iv_file_info` (0x83B3) contém fileTime u64 no offset 0, fileSize u32 no 8, sendSize u32 no 12 e nome com comprimento u16 no 16. `trans_proto_v1::packing_file_data` (`0x1800e0010`) confirma o cabeçalho de 28 bytes, tipo 4 e comprimento u16 no offset 6.
+
+Parâmetros implementados e validados:
+
+- A4: conn type 6 no offset 136, canal observado 1 no 140, userdata de 32 bytes no 144; userdata = `<QI` (start_ms, offset zero) + 20 bytes zero.
+- INITREQ/TLV3: tipo 6 no offset 16, canal 1 no 20 e a mesma userdata no 24. Após ACCEPT, START (6) no canal de mídia, sequência zero.
+- TLV4 recebido com flags 1 usa RC5 de seis rodadas com a chave nova de oito bytes da sessão; blocos completos de oito bytes protegidos e resto literal. O fluxo interno atravessa limites de TLVs/KCP.
+- Tipo interno 3, comando 19: informações `<QIIH` e nome. Horário precisa corresponder à seleção; fileSize == sendSize para offset zero. Nome é validado pelo comprimento, nunca utilizado como caminho.
+- Tipo interno 4: dados originais do arquivo; foram observados blocos de 30.692 bytes divididos em vários TLVs. Recepção termina no tamanho exato, seguida de CLOSE no canal de comandos.
+
+A transferência independente entregou **419.513 bytes**, exatamente o total anunciado, em cerca de um segundo, com CLOSE confirmado. O arquivo contém `ftyp`, `mdat`, `free`, `moov`, vídeo `avc1` e áudio `mp4a`. Uma tentativa inicial não recebeu ACCEPT dentro do prazo; foi encerrada e uma nova sessão independente funcionou. A UI informa falha e permite nova tentativa, sem reconexões ilimitadas.
+
+No painel instalado, o botão **Reproduzir** entregou uma gravação com duração de **65,98 s**, resolução **640×360**, readyState 4, quadros decodificados e relógio avançando. A busca temporal foi exercitada. O player usa o MP4 original recebido, sem transcoder. Capturas, MP4s e material do vínculo ficam fora do Git.
+
+
+O botão **Baixar MP4** também foi exercitado no navegador: o arquivo salvo em Downloads teve **392.964 bytes** e SHA-256 idêntico ao corpo recebido pela API para aquela seleção. O cache privado do servidor ficou vazio após a entrega, com diretório 0700. A gravação usada no painel difere da usada no ensaio independente acima, pois a lista da interface respeita o fuso local.
+
+A instalação preservou cadastro e vínculo, com backup `~/.local/share/camera-local/backups/before-sd-media-20261116-172636/`. Validação: **105 testes Python**, **38 testes Node**, checks do player e teste real de reprodução, busca temporal e download. Os testes cobrem fragmentação/reordenação/duplicação, identidade/tamanho do arquivo, estrutura MP4, seleção expirada após mudança de IP, cache privado, autorização HTTP e cancelamento de respostas atrasadas. Não houve exclusão ou formatação de arquivos no cartão.

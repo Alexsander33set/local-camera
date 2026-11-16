@@ -7,3 +7,11 @@
 .settings-columns label.rebind-choice{display:flex;margin:0}#rebind-panel input[type=radio]{min-height:18px;padding:0}
 
 .sd-section{grid-column:1/-1;border-top:1px solid var(--line);padding-top:24px}.sd-section .form-actions{align-items:center}.sd-section input{width:auto}.sd-scroll{max-height:440px;overflow:auto}.sd-section table{border-collapse:collapse;width:100%;font-size:.875rem}.sd-section th,.sd-section td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}.sd-section th{position:sticky;top:0;background:var(--bg)}.sd-section #sd-status{min-height:1.6em}.sd-section .error{color:var(--primary)}
+
+.sd-actions { min-width: 12rem; }
+.sd-actions button { margin: .2rem; }
+.sd-media { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border, #ccc); }
+.sd-media video { display: block; width: 100%; max-height: 65vh; background: #111; margin: 1rem 0; }
+.sd-media video[hidden] { display: none; }
+.sd-media progress { width: min(100%, 32rem); }
+.sd-media a { padding: .65rem 1rem; border: 1px solid currentColor; border-radius: .5rem; }

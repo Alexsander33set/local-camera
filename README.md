@@ -35,7 +35,8 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 | Spotlight | Controle local validado no aparelho testado, com vínculo privado prévio |
 | Listagem do SD | Dias e gravações paginadas no perfil Yoosee vinculado |
 | Interfone | Experimental, com vínculo Yoosee e `libopencore-amrnb0`; dois bipes confirmados pelo usuário no aparelho testado |
-| Reprodução/download SD, presets | Sem integração no painel; investigação documentada |
+| Reprodução/download SD | MP4 original pelo perfil Yoosee vinculado, até 64 MiB por arquivo |
+| Presets | Sem integração no painel; investigação documentada |
 
 O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se comunicar na rede; redes de convidados e isolamento de clientes podem impedir isso.
 
@@ -289,7 +290,7 @@ Projeto independente, sem afiliação ao Yoosee ou aos fabricantes das câmeras.
 
 ## Engenharia reversa Yoosee
 
-A [análise do PC](docs/yoosee-reverse-engineering.md) documenta a descoberta UDP validada e o protocolo do SDK. A [análise do APK](docs/yoosee-mobile-protocol.md) mapeia luz, intercomunicador e SD, separando comandos encontrados de funções efetivamente testadas. O spotlight e a listagem de gravações SD estão integrados; reprodução/download do cartão permanecem pendentes. O teste experimental de retorno de áudio está em `tools/yoosee_audio_probe.py`.
+A [análise do PC](docs/yoosee-reverse-engineering.md) documenta a descoberta UDP validada e o protocolo do SDK. A [análise do APK](docs/yoosee-mobile-protocol.md) mapeia luz, intercomunicador e SD, separando comandos encontrados de funções efetivamente testadas. Spotlight, interfone, listagem, reprodução e download de gravações SD estão integrados no perfil validado. O teste experimental de retorno de áudio está em `tools/yoosee_audio_probe.py`.
 
 ### Spotlight local
 
@@ -297,8 +298,12 @@ Na tela inicial, use **Spotlight → Consultar estado** e depois **Ligar/Desliga
 
 O controle aparece apenas em câmeras com vínculo local. Nesta fase, a preparação é técnica: `tools/yoosee_pair_capture.py` importa uma captura autorizada que contenha a consulta tipo 12 e extrai o material de enquadramento da DLL PC verificada. Parâmetros: `PCAP --camera-ip IP --device-id ID --sdk-dll CAMINHO --output CAMINHO_PRIVADO/yoosee-pairings.json`. O arquivo deve ficar ao lado de `settings.json` na instalação, com permissão 0600. Não envie esse arquivo nem a captura ao repositório. O vínculo não é criado automaticamente a partir de um anúncio LAN, e sua duração após mudanças de conta/firmware ainda não foi estabelecida.
 
-### Consultar o cartão SD
+### Consultar, reproduzir e baixar gravações do cartão SD
 
 Na tela inicial, **Gravações no cartão SD** aparece para a câmera com vínculo Yoosee local. Escolha uma data e use **Consultar dias do mês** ou **Listar gravações**. A lista mostra até 50 registros por página, horários no fuso indicado na tela, duração e tipo. **Anterior/Próxima** consultam outras páginas. Trocar a data limpa a lista anterior.
 
-Esta função lista o catálogo do cartão; reprodução e download ainda não estão disponíveis. Nenhuma operação de exclusão/formatação é oferecida. O perfil atual aceita consultas de arquivos de até 24 horas e datas de até 32 dias. Não confunda um erro de consulta com cartão vazio.
+**Reproduzir** transfere o MP4 original completo e abre os controles de vídeo, incluindo pausa e busca no tempo. **Baixar MP4** prepara o mesmo arquivo e inicia o salvamento; se o navegador bloquear o início automático, use **Salvar MP4**. A gravação testada contém H.264 e AAC; outros codecs podem exigir um reprodutor externo.
+
+Há uma transferência por vez, limite de 64 MiB por arquivo e orçamento de 125 segundos, com interrupção após cinco segundos sem dados. **Cancelar transferência** encerra a operação. Trocar câmera, data, página da lista ou sair da tela fecha a mídia e libera seu arquivo temporário. O servidor usa uma pasta privada (0700), arquivos 0600 e remove o cache após entregar o arquivo ao navegador. Uma seleção da lista expira após dez minutos; consulte novamente se necessário. Arquivos maiores, transferência parcial e retomada de download não são suportados.
+
+Nenhuma operação de exclusão/formatação é oferecida. O perfil atual aceita consultas de arquivos de até 24 horas e datas de até 32 dias. Não confunda um erro de consulta com cartão vazio.

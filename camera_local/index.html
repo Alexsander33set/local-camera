@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera local</title><link rel="stylesheet" href="/style.css"><script defer src="/talk.js"></script><script defer src="/app.js"></script></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera local</title><link rel="stylesheet" href="/style.css"><script defer src="/talk.js"></script><script defer src="/sd-media.js"></script><script defer src="/app.js"></script></head>
 <body><header class="app-header"><a href="#home" class="brand" aria-label="Câmera local, início">Câmera local</a><nav aria-label="Navegação principal"><a href="#home" data-page="home">Início</a><a href="#cameras" data-page="cameras">Câmeras</a><a href="#preferences" data-page="preferences">Preferências</a></nav><span class="local">Somente neste computador</span></header>
 <nav class="breadcrumbs" aria-label="Caminho de navegação"><a href="#home">Início</a><span id="breadcrumb-section" hidden> / <a href="#cameras">Câmeras</a></span><span id="breadcrumb-current" aria-current="page"></span></nav>
 <div id="settings-status" role="status" aria-live="polite" hidden></div>
@@ -74,9 +74,14 @@
 <section class="light"><div class="section-title"><h2>Spotlight</h2><span id="spotlight-availability" class="unavailable">Indisponível</span></div><div id="spotlight-actions" hidden><button id="spotlight-refresh" type="button">Consultar estado</button> <button id="spotlight-toggle" type="button" disabled>Ligar</button></div><p id="spotlight-status" class="hint" role="status" aria-live="polite">O controle de luz desta câmera ainda não está disponível.</p></section>
 <details><summary>Informações da câmera</summary><dl><dt>Endereço</dt><dd id="camera-address">Carregando…</dd><dt>Firmware</dt><dd id="camera-firmware">Carregando…</dd><dt>Movimento</dt><dd>ONVIF, passos curtos</dd></dl></details></aside>
 <section id="sd-section" class="sd-section" hidden aria-labelledby="sd-title"><h2 id="sd-title">Gravações no cartão SD</h2>
-<p class="hint">Consulte os dias e os horários gravados. A reprodução e o download ainda não estão disponíveis neste painel.</p>
+<p class="hint">Escolha uma gravação para reproduzir ou baixar o MP4 original. O arquivo é transferido por inteiro antes de abrir, com limite de 64 MB por gravação.</p>
 <div class="form-actions"><label for="sd-date">Data</label><input id="sd-date" type="date"><button id="sd-dates" type="button">Consultar dias do mês</button><button id="sd-files" type="button">Listar gravações</button></div>
 <p id="sd-timezone" class="hint"></p><p id="sd-status" role="status" aria-live="polite"></p><div id="sd-days" class="form-actions" aria-label="Dias com gravações"></div>
-<div id="sd-results" hidden><div class="sd-scroll"><table><thead><tr><th>Início</th><th>Duração</th><th>Tipo</th></tr></thead><tbody id="sd-rows"></tbody></table></div>
+<div id="sd-results" hidden><div class="sd-scroll"><table><thead><tr><th>Início</th><th>Duração</th><th>Tipo</th><th>Ações</th></tr></thead><tbody id="sd-rows"></tbody></table></div>
 <div class="form-actions"><button id="sd-prev" type="button" disabled>Anterior</button><span id="sd-page"></span><button id="sd-next" type="button" disabled>Próxima</button></div></div>
+<section id="sd-media" class="sd-media" hidden aria-label="Gravação selecionada">
+<h3></h3><p role="status" aria-live="polite"></p><progress aria-label="Transferência da gravação"></progress>
+<video controls playsinline preload="metadata" hidden></video>
+<div class="form-actions"><a class="button" hidden>Salvar MP4</a><button type="button">Cancelar transferência</button></div>
+</section>
 </section></main><footer>Os controles de luz e movimento dependem dos recursos que o firmware disponibiliza na rede local.</footer></body></html>

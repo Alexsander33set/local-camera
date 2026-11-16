@@ -45,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", f"default-src 'self'; script-src 'self'; style-src 'self'; frame-src {VIDEO_ORIGIN}; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", f"default-src 'self'; script-src 'self'; style-src 'self'; frame-src {VIDEO_ORIGIN}; connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -70,8 +70,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, LOGS.export(), 'application/zip')
             except OSError:
                 return self.respond(503, {'error': 'Não foi possível ler os registros locais.'})
+        if self.path.startswith('/api/sd-file/'):
+            if not secrets.compare_digest(self.headers.get('X-Camera-Token', ''), TOKEN):
+                return self.respond(403, {'error': 'Atualize a página para continuar.'})
+            try:
+                stream, size, filename = MANAGER.recordings.open_file(self.path.removeprefix('/api/sd-file/'))
+            except (OSError, ValueError):
+                return self.respond(404, {'error': 'Gravação indisponível.'})
+            with stream:
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/mp4')
+                self.send_header('Content-Length', str(size))
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
+                self.end_headers()
+                try:
+                    while chunk := stream.read(65536):
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    pass
+            return
         assets = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
-        assets.update({"/talk.js": ("talk.js", "text/javascript; charset=utf-8"),
+        assets.update({"/sd-media.js": ("sd-media.js", "text/javascript; charset=utf-8"),"/talk.js": ("talk.js", "text/javascript; charset=utf-8"),
                        "/audio-capture.js": ("audio-capture.js", "text/javascript; charset=utf-8")})
         if self.path not in assets:
             return self.respond(404, {"error": "Não encontrado."})
@@ -89,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, {"error": "Origem não permitida."})
         if not secrets.compare_digest(self.headers.get("X-Camera-Token", ""), TOKEN):
             return self.respond(403, {"error": "Atualize a página para continuar."})
-        if self.path not in ("/api/move", "/api/stop", "/api/spotlight", "/api/sd-list", "/api/talk", "/api/playback", "/api/session", "/api/events", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences", "/api/diagnose"):
+        if self.path not in ("/api/move", "/api/stop", "/api/spotlight", "/api/sd-list", "/api/sd-media", "/api/talk", "/api/playback", "/api/session", "/api/events", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences", "/api/diagnose"):
             return self.respond(404, {"error": "Não encontrado."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -145,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, MANAGER.spotlight(body))
             if action == 'talk':
                 return self.respond(200, MANAGER.talk(body))
+            if action == 'sd-media':
+                return self.respond(200, MANAGER.sd_media(body))
             if action == 'sd-list':
                 return self.respond(200, MANAGER.sd_list(body))
             if action in ('save', 'remove', 'rebind', 'preferences'):
@@ -190,4 +215,5 @@ if __name__ == "__main__":
         server.serve_forever()
     finally:
         MANAGER.talk_service.cancel()
+        MANAGER.recordings.reset()
         server.server_close()

@@ -106,16 +106,19 @@ class Session:
                         if accepted:
                             self.send(segment(item.conversation, 82, item.sequence, item.timestamp, window.next))
                         for message in messages:
-                            reply = stream_reply(message, self.stream)
-                            if reply is None:
-                                continue
-                            op, error = reply
-                            if op == 3 or (op == 2 and error):
-                                self.result['rejected'] = True
-                            elif op == 2 and item.conversation == self.command:
-                                self.result['accepted'] = True
+                            self.on_message(item.conversation, message)
         except ValueError:
             self.result['invalid_packets'] += 1
+
+    def on_message(self, conversation, message):
+        reply = stream_reply(message, self.stream)
+        if reply is None:
+            return
+        op, error = reply
+        if op == 3 or (op == 2 and error):
+            self.result['rejected'] = True
+        elif op == 2 and conversation == self.command:
+            self.result['accepted'] = True
 
     def reliable_media(self, sequence, payload):
         identity = (self.link, sequence)

@@ -8,6 +8,8 @@ let lightBusy = false, lightState = null, lightCameraKey = '';
 let sdBusy = false, sdCameraKey = '', sdPage = null, sdPages = 0;
 const talk = globalThis.CameraTalk ? new CameraTalk({button: $('#talk-toggle'), status: $('#talk-status'),
   getCamera: camera, isHome: () => page() === 'home', request: body => command('talk', body)}) : null;
+const sdMedia = globalThis.CameraSdMedia ? new CameraSdMedia({root: $('#sd-media'),
+  request: body => command('sd-media', body), getToken: () => token, getCamera: camera, isHome: () => page() === 'home'}) : null;
 async function ensureSession() {
   if (diagnosticSession || sessionDisabled || !token) return diagnosticSession;
   if (!sessionStarting) sessionStarting = command('session').then(result => {
@@ -37,7 +39,7 @@ function message(selector, text, error = false) {
 async function command(action, data = {}) {
   const response = await fetch('/api/' + action, {
     method: 'POST', headers: {'Content-Type': 'application/json', 'X-Camera-Token': token},
-    body: JSON.stringify(data), signal: AbortSignal.timeout(action === 'talk' ? (data.action === 'start' ? 10000 : data.action === 'stop' ? 4000 : 1500) : 30000), keepalive: action === 'events' || (action === 'talk' && data.action === 'stop')
+    body: JSON.stringify(data), signal: AbortSignal.timeout(action === 'talk' ? (data.action === 'start' ? 10000 : data.action === 'stop' ? 4000 : 1500) : 30000), keepalive: action === 'events' || (action === 'sd-media' && ['cancel','release'].includes(data.action)) || (action === 'talk' && data.action === 'stop')
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Não foi possível concluir.');
@@ -85,6 +87,7 @@ $('#spotlight-refresh').addEventListener('click', () => spotlight('status'));
 $('#spotlight-toggle').addEventListener('click', () => spotlight('set'));
 
 function clearSd() {
+  sdMedia?.clear();
   sdPage = null; sdPages = 0;
   $('#sd-rows').replaceChildren(); $('#sd-days').replaceChildren(); $('#sd-results').hidden = true;
 }
@@ -129,6 +132,14 @@ async function querySd(kind, pageIndex = 0) {
         for (const value of [new Date(entry.start_ms).toLocaleString('pt-BR'),`${(entry.duration_ms/1000).toFixed(1)} s`,entry.type]) {
           const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
         }
+        const actions = document.createElement('td'); actions.className = 'sd-actions';
+        for (const [label, mode] of [['Reproduzir','play'], ['Baixar MP4','download']]) {
+          const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+          button.disabled = !sdMedia || !entry.recording_id;
+          button.addEventListener('click', () => sdMedia?.start(entry, mode));
+          actions.append(button);
+        }
+        row.append(actions);
         $('#sd-rows').append(row);
       }
       sdPage = result.page; sdPages = result.pages;
@@ -201,6 +212,7 @@ function showCamera(reload = true) {
   renderLight();
   renderSd();
   talk?.refresh();
+  sdMedia?.refresh();
   if (reload) reloadVideo();
 }
 function editorRoute() {

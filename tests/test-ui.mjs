@@ -86,7 +86,7 @@ test('SD pagination uses explicit pages, safe text and clears results on date ch
     assert.equal(t.$('#sd-section').hidden,false);
     t.$('#sd-date').value='2026-11-14';t.$('#sd-files').click();await tick();
     assert.equal(t.$('#sd-rows img'),null);
-    assert.equal(t.$('#sd-rows td:last-child').textContent,'<img src=x>');
+    assert.equal(t.$('#sd-rows td:nth-child(3)').textContent,'<img src=x>');
     assert.equal(t.$('#sd-prev').disabled,true);
     t.$('#sd-next').click();await tick();
     assert.equal(t.calls.filter(c=>c.path==='/api/sd-list').at(-1).body.page,1);
