@@ -8,6 +8,7 @@ from unittest.mock import patch
 from test_core import config
 from manager import Manager
 from settings import write
+from session_logs import SessionLogs
 
 
 class ApiTests(unittest.TestCase):
@@ -20,6 +21,7 @@ class ApiTests(unittest.TestCase):
             self.module = importlib.import_module('control_server')
         manager = Manager(path, apply=lambda:None)
         mock = patch.object(self.module, 'MANAGER', manager); mock.start(); self.addCleanup(mock.stop)
+        mock = patch.object(self.module, 'LOGS', SessionLogs(Path(self.tmp.name)/'logs')); mock.start(); self.addCleanup(mock.stop)
         self.manager = manager
         self.server = self.module.ThreadingHTTPServer(('127.0.0.1',0), self.module.Handler)
         self.port = self.server.server_address[1]
@@ -37,7 +39,7 @@ class ApiTests(unittest.TestCase):
         return status,json.loads(data)
 
     def test_all_mutations_reject_missing_token_cross_origin_and_cross_site(self):
-        for path in ('save','remove','rebind','preferences','discover','move','stop','diagnose'):
+        for path in ('save','remove','rebind','preferences','discover','move','stop','spotlight','sd-list','talk','diagnose','session','events','playback'):
             for headers in ({}, {'X-Camera-Token':self.module.TOKEN,'Origin':'https://attacker.invalid'},
                             {'X-Camera-Token':self.module.TOKEN,'Sec-Fetch-Site':'cross-site'}):
                 with self.subTest(path=path, headers=headers):
@@ -52,6 +54,27 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn(config()['password'],json.dumps(data))
         self.assertNotIn('password',data['cameras'][0])
         self.assertEqual(self.request('GET','/api/status',headers={'Host':'attacker.invalid'})[0],403)
+
+    def test_sd_and_light_route_registered_requests_and_reject_unpaired_camera(self):
+        headers={'X-Camera-Token':self.module.TOKEN,'Content-Type':'application/json'}
+        with patch.object(self.manager,'sd_list',return_value={'ok':True,'entries':[]}) as listing:
+            body={'id':'camera','kind':'files','start_ms':0,'end_ms':10,'page':0}
+            self.assertEqual(self.request('POST','/api/sd-list',body,headers)[0],200)
+            listing.assert_called_once_with(body)
+        with patch.object(self.manager,'spotlight',return_value={'ok':True,'enabled':False}) as light:
+            body={'id':'camera','action':'status'}
+            self.assertEqual(self.request('POST','/api/spotlight',body,headers)[0],200)
+            light.assert_called_once_with(body)
+        self.assertEqual(self.request('POST','/api/sd-list',{'id':'camera','kind':'files'},headers)[0],400)
+
+    def test_talk_requires_registered_pairing_and_routes_scoped_chunks(self):
+        headers={'X-Camera-Token':self.module.TOKEN,'Content-Type':'application/json'}
+        self.assertEqual(self.request('POST','/api/talk',{'id':'camera','action':'start'},headers)[0],400)
+        body={'id':'camera','action':'chunk','session':'synthetic','sequence':0,'pcm':'AAAA'}
+        with patch.object(self.manager,'talk',return_value={'ok':True}) as handle:
+            self.assertEqual(self.request('POST','/api/talk',body,headers)[0],200)
+            handle.assert_called_once_with(body)
+        self.assertEqual(self.request('POST','/api/talk',{'id':'camera','action':'stop','session':'wrong'},headers)[0],400)
 
     def test_http_mutation_and_revision_conflict(self):
         headers={'X-Camera-Token':self.module.TOKEN,'Content-Type':'application/json'}
@@ -79,3 +102,19 @@ class ApiTests(unittest.TestCase):
             status,_=self.request('POST','/api/diagnose',{'id':'camera'},headers)
             self.assertEqual(status,200)
             self.assertEqual(check.call_args.args[0]['host'],config()['host'])
+
+    def test_persistent_sessions_and_failure_connectivity_evidence(self):
+        headers={'X-Camera-Token':self.module.TOKEN,'Content-Type':'application/json'}
+        status,result=self.request('POST','/api/session',{},headers)
+        self.assertEqual(status,200)
+        sid=result['session_id']
+        with patch.object(self.module,'diagnose',return_value={'code':'port_open','message':'fixture'}):
+            self.assertEqual(self.request('POST','/api/events',{'session_id':sid,'event':'upstream_failure','camera_id':'camera',
+                'data':{'code':'timeout','password':'fixture-secret'}},headers)[0],200)
+        self.request('POST','/api/playback',{'session_id':sid,'camera_id':'camera','ready':4,'paused':False,'decoded':50,'time':5},headers)
+        path=Path(self.tmp.name)/'logs/sessions'/f'{sid}.jsonl'
+        text=path.read_text()
+        self.assertIn('port_open',text)
+        self.assertIn('timeout',text)
+        self.assertNotIn('fixture-secret',text)
+        self.assertEqual(self.request('GET','/api/logs/export')[0],403)

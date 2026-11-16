@@ -25,3 +25,18 @@ ranges=[[0,30]];player.video.currentTime=25;callbacks.updateend();assert.deepEqu
 assert.ok(player.video.playbackRate<=1.03&&player.video.playbackRate>=.97);
 player.video.paused=true;player.video.currentTime=1;const previous=removals.length;callbacks.updateend();assert.equal(player.video.currentTime,1);assert.equal(removals.length,previous);assert.equal(plays,1);
 console.log('PASS: startup reserve, playhead-safe eviction, keyframe-gap recovery, bounded rate, pause');
+// Closing an old socket after recovery must not clobber the new connection.
+class TestSocket {
+ static CLOSED=3;static CONNECTING=0;static OPEN=1;
+ constructor(){this.listeners={};}
+ addEventListener(name,callback){this.listeners[name]=callback;}
+ close(){}
+}
+globalThis.WebSocket=TestSocket;
+const reconnected=new VideoRTC();reconnected.isConnected=true;reconnected.wsURL='ws://127.0.0.1/api/ws';
+reconnected.video={src:'',srcObject:null};
+reconnected.onconnect();const oldSocket=reconnected.ws;
+reconnected.ondisconnect();reconnected.onconnect();const newSocket=reconnected.ws;
+oldSocket.listeners.close();
+assert.equal(reconnected.ws,newSocket,'A late old close event must not orphan the live socket');
+console.log('PASS: stale socket events cannot break a recovered connection');

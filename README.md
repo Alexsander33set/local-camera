@@ -1,14 +1,14 @@
 # Câmera local
 
-Vídeo de câmeras RTSP e controles de movimento no navegador, sem depender do aplicativo do fabricante para o uso diário. Instalação por usuário no Linux, interface em português e acesso restrito ao próprio computador.
+Vídeo de câmeras RTSP, movimento e controles Yoosee no navegador, sem depender do aplicativo do fabricante para o uso diário. Instalação por usuário no Linux, interface em português e acesso restrito ao próprio computador.
 
-**Em desenvolvimento.** Testado com uma câmera genérica que usa Yoosee, identificada via ONVIF como `Technology / IPC`, firmware `37.00.14`. Isso não implica compatibilidade com todas as câmeras Yoosee ou ONVIF. O controle de spotlight não foi implementado.
+**Em desenvolvimento.** Testado com uma câmera genérica que usa Yoosee, identificada via ONVIF como `Technology / IPC`, firmware `37.00.14`. Isso não implica compatibilidade com todas as câmeras Yoosee ou ONVIF. O spotlight foi validado nesse aparelho e requer um vínculo local obtido da captura autorizada do cliente Yoosee.
 
 ## O que funciona
 
 - Cadastro de até 16 câmeras, com seleção no painel, credenciais e controles separados.
-- Descoberta ONVIF na interface de rede escolhida, sem enviar senhas.
-- **Ir ao vivo** retorna à parte mais recente do buffer após uma pausa ou atraso. Quando a câmera fornece áudio compatível, o navegador inicia sem som; clique no ícone de volume do vídeo para ouvir. Testado no Chrome com H.264 e PCMA/16000 convertido para FLAC pelo go2rtc. O alto-falante para falar pela câmera ainda não está implementado.
+- Busca ONVIF, Yoosee e RTSP/NVR na interface de rede escolhida, sem enviar senhas.
+- **Ir ao vivo** retorna à parte mais recente do buffer após uma pausa ou atraso. Quando a câmera fornece áudio compatível, o navegador inicia sem som; clique no ícone de volume do vídeo para ouvir. Testado no Chrome com H.264 e PCMA/16000 convertido para FLAC pelo go2rtc. O interfone experimental permite falar pelo microfone do computador, em sessões de até 15 segundos, nas câmeras Yoosee vinculadas compatíveis.
 - Avisos de possível mudança de IP, com confirmação antes de reutilizar credenciais.
 - Vídeo principal e fluxo de menor resolução, usando go2rtc.
 - Reprodução MSE com reserva inicial de aproximadamente dois segundos.
@@ -32,7 +32,10 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 | Windows e macOS | Ainda não suportados pelo instalador |
 | Câmera | RTSP habilitado e acessível pela mesma LAN |
 | Movimentação | Perfil Yoosee específico; configurável e opcional |
-| Spotlight, cartão SD, áudio bidirecional, presets | Não implementados |
+| Spotlight | Controle local validado no aparelho testado, com vínculo privado prévio |
+| Listagem do SD | Dias e gravações paginadas no perfil Yoosee vinculado |
+| Interfone | Experimental, com vínculo Yoosee e `libopencore-amrnb0`; dois bipes confirmados pelo usuário no aparelho testado |
+| Reprodução/download SD, presets | Sem integração no painel; investigação documentada |
 
 O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se comunicar na rede; redes de convidados e isolamento de clientes podem impedir isso.
 
@@ -63,7 +66,7 @@ Em outras distribuições Linux, instale Python ≥ 3.10 com SSL e certificados 
 
 É necessário um navegador gráfico com H.264/MSE. Use o navegador já instalado em seu desktop; o instalador não escolhe nem instala um navegador. Em máquinas sem ambiente gráfico, `abrir-camera --serve-only` inicia os serviços, mas a visualização continua exigindo um navegador **no próprio computador**.
 
-Para instalar e usar, não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. A única dependência binária do aplicativo é o go2rtc, obtido pelo instalador.
+Para instalar e usar, não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. O vídeo usa o go2rtc, obtido pelo instalador. O interfone opcional também precisa da biblioteca `libopencore-amrnb0` do sistema; quando ausente, o botão fica indisponível. Ela já estava instalada no computador usado na validação.
 
 Na primeira instalação, o instalador prepara um **cadastro vazio**. Abra **Câmera local** pelo menu para cadastrar seus aparelhos pelo navegador. Não é mais necessário digitar IP ou senha no terminal. Para manter o assistente antigo, use `sh install.sh --terminal-setup`.
 
@@ -71,7 +74,7 @@ No painel, abra **Gerenciar câmeras**:
 
 1. Escolha a interface da rede em que a câmera está conectada (por exemplo, a conexão Ethernet do computador). Interfaces Docker/VPN podem aparecer; escolha a LAN correta.
 2. Clique em **Buscar câmeras**, selecione um resultado e escolha adicionar uma nova câmera ou vinculá-la a uma já cadastrada. A descoberta sozinha não cadastra nem autentica nenhum aparelho.
-3. Preencha nome, usuário e **senha RTSP/NVR**, confirme o destino das credenciais e salve. Se não houver resposta ONVIF, use **Adicionar pelo endereço IP**.
+3. Preencha nome, usuário e **senha RTSP/NVR**, confirme o destino das credenciais e salve. Se nenhuma câmera for encontrada, use **Adicionar pelo endereço IP**.
 4. Selecione a câmera na barra acima do vídeo. Principal e Leve continuam sendo qualidades da câmera selecionada. Cada aba pode selecionar uma câmera diferente; não há mosaico nesta versão.
 
 Os caminhos `/onvif1` e `/onvif2` e o perfil de movimento são padrões do firmware Yoosee testado, não valores universais ONVIF. Ajuste-os em **Configurações avançadas**. Descobrir uma câmera não confirma suporte ao vídeo nem autenticação. Salvar registra a configuração; o vídeo comprova se caminho, senha e codec funcionam.
@@ -86,15 +89,29 @@ Os avisos distinguem espera por vídeo, credenciais recusadas, caminho de fluxo 
 
 **Verificar conexão** testa apenas a porta RTSP do aparelho já cadastrado, sem enviar senha. O resultado distingue porta acessível, conexão recusada, demora ou falha de acesso à rede. Uma porta acessível não comprova identidade, autenticação nem decodificação do vídeo. Há timeout de dois segundos e cache de dez segundos para limitar as consultas.
 
+### Falar pela câmera
+
+Em **Interfone → Falar pela câmera**, autorize o microfone no navegador. Espere a indicação **Microfone ativo** antes de falar; clique em **Parar de falar** ou pressione `Esc` para encerrar. Use fones para evitar que o áudio reproduzido volte ao microfone.
+
+Cada fala dura no máximo 15 segundos. Trocar de câmera, sair do Início, ocultar a aba ou tirar o foco do painel encerra a captura. O servidor também encerra após 1,2 segundo sem novos blocos de áudio. Atrasos ou fila cheia interrompem a sessão, sem acumular fala antiga. O áudio permanece na memória durante o envio: não é salvo em arquivos, registros ou armazenamento do navegador.
+
+Requer navegador com `getUserMedia` e `AudioWorklet`, acesso por `localhost`/`127.0.0.1`, biblioteca AMR do sistema e vínculo Yoosee local. Continua experimental: validado neste firmware, sem ensaio de uso prolongado ou garantia para outros modelos. O áudio recebido continua no controle de volume do vídeo e pode ter atraso de reprodução.
+
 ### Quando o IP mudar
 
-A identidade ONVIF anunciada (UUID) fica vinculada ao cadastro ao selecionar um resultado de busca. Ela permite sugerir o mesmo aparelho em outro IP, sem associar a senha simplesmente a qualquer dispositivo que ocupe o endereço antigo.
+As identidades anunciadas — UUID ONVIF e ID Yoosee — ficam vinculadas ao cadastro ao selecionar um resultado de busca. O ID Yoosee permite reconhecer inclusive câmeras que não respondem a WS-Discovery. O painel sugere o novo IP quando pelo menos um identificador coincide e nenhum contradiz o cadastro. A sugestão exige confirmação antes de reutilizar a senha; os anúncios não autenticam o aparelho.
 
-Em **Preferências → Busca de dispositivos**, a opção de busca automática consulta a interface escolhida a cada minuto e mostra possíveis mudanças. Ela vem desabilitada. Para aplicar uma mudança, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
+Em **Preferências → Busca de dispositivos**, a busca automática fica suspensa enquanto há vídeo avançando nas amostras do navegador. Sem progresso recente, verifica a rede com intervalo mínimo de cinco minutos entre buscas automáticas. Ela vem desabilitada. A busca manual continua disponível a qualquer momento. Para aplicar uma mudança, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
+
+Em **Atualizar endereço**, use **Buscar câmeras** e selecione um dos IPs visíveis na lista. A busca também encontra serviços RTSP/NVR que não respondem aos anúncios ONVIF. Resultados com o identificador vinculado aparecem primeiro como possíveis novos endereços; os demais exigem reconhecer o aparelho. A tela compara o endereço salvo com o novo antes da confirmação. Salvar preserva nome e senha e retorna ao vídeo. Identificadores diferentes ou repetidos ficam sinalizados e não podem ser selecionados para essa vinculação. A opção **Informar IP manualmente** continua disponível. Trocar a seleção ou editar o IP exige marcar novamente a confirmação.
 
 **O UUID não é uma prova criptográfica de identidade.** Por isso, este projeto não envia automaticamente uma senha a um IP novo apenas por receber o mesmo identificador na rede. Respostas com UUID duplicado são sinalizadas e não podem ser vinculadas pela busca. Resultados expiram após dois minutos; refaça a busca se necessário.
 
-Para aparelhos sem descoberta ou identidade utilizável, use **Atualizar endereço** no cadastro. Uma troca manual de IP remove a identidade anterior, pois ela não foi observada no novo endereço. A configuração antiga é migrada preservando a senha, mas começa sem identidade até você vinculá-la a um resultado de busca.
+A busca periódica mantém a seleção quando endereço, identidade e portas continuam iguais. Resultados recentes permanecem disponíveis enquanto a próxima busca está em andamento; falhas ou mudanças no destino invalidam o resultado anterior.
+
+Para aparelhos sem descoberta ou identidade utilizável, use **Atualizar endereço** no cadastro. Uma troca manual de IP ou por um resultado apenas RTSP remove as identidades anteriores que não foram observadas no novo endereço. O resultado RTSP confirma o protocolo de vídeo, sem autenticar o aparelho nem garantir que seja a câmera cadastrada. A configuração antiga é migrada preservando a senha, mas começa sem identidade até você vinculá-la a um resultado ONVIF ou Yoosee. O formato 2 também é importado e migrado para 3, preservando o UUID existente. Faça backup privado de `settings.json` antes de voltar a uma versão antiga do programa.
+
+A busca RTSP usa `OPTIONS`, sem credenciais, na porta 554 e, se houver, na primeira porta RTSP diferente cadastrada. São até 254 destinos, 32 consultas simultâneas e sete segundos nessa etapa. Em redes maiores que `/24`, essa etapa fica limitada ao bloco `/24` do endereço deste computador. A busca ONVIF continua na interface escolhida. Em paralelo, o módulo Yoosee envia dois broadcasts UDP à porta 8899 e recebe respostas por até quatro segundos, sem credenciais ou nuvem. O broadcast Yoosee fica restrito a redes `/24` a `/30`; nas demais redes, ONVIF e RTSP continuam disponíveis. Os três métodos são mesclados por IP, preservando ambos os identificadores. A preferência de busca periódica usa os mesmos métodos e vem desabilitada.
 
 A busca funciona na LAN selecionada, com IPv4 privado RFC1918. Se mover o aparelho para outra rede Wi-Fi, primeiro conecte a câmera à nova rede pelo método do fabricante e conecte o computador à mesma LAN. O painel não reconfigura o Wi-Fi da câmera, não atravessa VLANs, não procura pela internet e não vence isolamento de clientes, firewall ou descoberta desativada.
 
@@ -153,13 +170,13 @@ sh install.sh --config ~/.config/camera-local/settings.json
 
 Não coloque senhas em argumentos do terminal, issues, commits ou capturas de tela. Nunca use a senha de exemplo como senha real.
 
-O formato atual usa `version: 2`, portas locais e preferências de busca no nível principal, e a lista `cameras` com os campos de cada aparelho. O formato antigo, com uma única câmera, continua sendo importado. Importar explicitamente um JSON substitui o cadastro inteiro; um arquivo antigo de uma câmera não preserva câmeras adicionais. Prefira editar pela interface no uso diário.
+O formato atual usa `version: 3`, portas locais e preferências de busca no nível principal, e a lista `cameras` com os campos de cada aparelho. O formato antigo, com uma única câmera, continua sendo importado. Importar explicitamente um JSON substitui o cadastro inteiro; um arquivo antigo de uma câmera não preserva câmeras adicionais. Prefira editar pela interface no uso diário.
 
 O arquivo fornecido com `--config` é copiado para a instalação; ele não fica sincronizado automaticamente. Depois de editá-lo, reaplique o mesmo comando e abra o atalho. Sem `--config`, a atualização reutiliza o JSON da instalação existente.
 
 | Campos do JSON (por câmera, salvo indicação) | Uso |
 | --- | --- |
-| `id`, `name`, `identity` | Identificador interno, nome e UUID ONVIF opcional; o painel gerencia esses valores |
+| `id`, `name`, `identity`, `yoosee_id` | Identificador interno, nome, UUID ONVIF e ID Yoosee opcionais; o ID Yoosee é uma string decimal de 64 bits, gerenciada pela descoberta |
 | `host`, `username`, `password` | IP privado IPv4 da câmera e credenciais RTSP/NVR |
 | `rtsp_port`, `main_path`, `sub_path` | Porta e caminhos dos dois fluxos; dependem do modelo |
 | `ptz_enabled` | Ativa movimento; desabilitado no exemplo até confirmar compatibilidade |
@@ -204,9 +221,27 @@ Para remover, primeiro pare os serviços. Desabilite também o autostart ou remo
 2. Compare o fluxo Principal com o Leve. Reduzir a resolução não corrige problemas de timestamps ou do decodificador.
 3. Compare com o aplicativo do fabricante. Se apenas o navegador falhar, não conclua automaticamente que o Wi-Fi é a causa.
 4. WebRTC é uma alternativa experimental; depende de suporte H.264 na implementação WebRTC do navegador. Se não houver imagem, volte ao Estável.
-5. Consulte os logs locais `video.log` e `controls.log`. Logs do go2rtc podem conter dados da câmera; revise antes de compartilhar.
+5. Use **Preferências → Diagnóstico e registros → Baixar diagnóstico**. O ZIP reúne os registros locais descritos abaixo.
 
 Foi identificado um problema em que a limpeza do buffer eliminava o trecho que o navegador ainda tentava reproduzir. A correção mantém uma margem atrás da posição reproduzida e busca dentro dos intervalos realmente disponíveis. O teste automatizado reproduz esse caso; ele não garante que todos os navegadores e firmwares sejam estáveis.
+
+O reprodutor também reinicia a conexão e o pipeline de mídia quando o vídeo fica sem progresso, inclusive durante a preparação em que o elemento ainda está pausado. Pausas intencionais são preservadas. Eventos atrasados de um socket antigo não podem substituir a nova conexão. Após cinco tentativas seguidas, as novas tentativas ficam limitadas a uma por minuto; uma reprodução saudável restabelece o intervalo normal. Um timeout de leitura é apresentado como interrupção da transmissão, sem afirmar que o IP mudou.
+
+### Registros locais por sessão
+
+Uma sessão corresponde a uma abertura ou recarga da página, incluindo as reconexões feitas dentro dela. Os registros ficam em `~/.local/share/camera-local/logs/`, fora do repositório, com diretórios `700` e arquivos `600`:
+
+| Categoria | Conteúdo e limites |
+| --- | --- |
+| `sessions/*.jsonl` | Eventos de vídeo, falhas, reconexões, navegação, conectividade e amostras do reprodutor. Até 10 sessões, 7 dias e 2 MiB por sessão (arquivo de 1 MiB mais uma rotação). |
+| `services/video*.jsonl` | Início/fim do processo e erros classificados do go2rtc, com câmera e etapa da conexão quando identificadas. Até 2 MiB, rotação diária ou por tamanho. |
+| `services/controls*.jsonl` | Início/fim do painel, buscas executadas ou suspensas e mudanças de configuração, sem seus valores privados. Até 2 MiB, rotação diária ou por tamanho. |
+
+O teto dessas categorias é aproximadamente 24 MiB. A limpeza acontece na próxima gravação ou exportação; não há um serviço de limpeza quando o aplicativo está desligado. Sessões antigas continuam disponíveis depois de recarregar ou atualizar o aplicativo, dentro desses limites. Arquivos ZIP baixados e backups anteriores à atualização são cópias independentes, geridas pelo usuário.
+
+São persistidos estados e códigos permitidos, não texto bruto de erros, URLs de acesso, senhas, imagens ou áudio. Cada sessão registra um identificador da versão do código, família do navegador e horários UTC completos. Há uma amostra persistente a cada 30 segundos, além das mudanças de estado; as últimas 100 amostras rápidas continuam disponíveis em memória. Uma falha recebida do servidor de vídeo também registra o resultado de uma consulta sem senha à porta RTSP cadastrada, sujeita ao cache do diagnóstico. Uma porta aberta não comprova que a câmera esteja transmitindo.
+
+O launcher usa um supervisor que drena a saída dos serviços e grava apenas classificações e campos permitidos. Os antigos `video.log` e `controls.log` pertencem à versão anterior e não recebem novas entradas depois da atualização. Esses arquivos antigos podem conter URLs privadas e não são incluídos no ZIP de diagnóstico.
 
 ## Segurança
 
@@ -243,7 +278,7 @@ Node.js é usado somente nos testes; não é requisito para instalar ou executar
 
 - Validar a reprodução contínua em diferentes navegadores e firmwares.
 - Validar descoberta e identidades em dispositivos reais de diferentes fabricantes; descobrir capacidades ONVIF e documentar modelos testados.
-- Investigar spotlight sem prometer suporte antes de um teste real.
+- Validar a persistência do vínculo de spotlight e ampliar compatibilidade com outros modelos.
 - Avaliar instaladores Windows/macOS.
 
 ## Licença e créditos
@@ -251,3 +286,19 @@ Node.js é usado somente nos testes; não é requisito para instalar ou executar
 Código do projeto sob [MIT](LICENSE). O reprodutor inclui arquivos do [go2rtc](https://github.com/AlexxIT/go2rtc), também MIT; veja [THIRD_PARTY.md](THIRD_PARTY.md). O binário é baixado na instalação e não fica versionado neste repositório.
 
 Projeto independente, sem afiliação ao Yoosee ou aos fabricantes das câmeras.
+
+## Engenharia reversa Yoosee
+
+A [análise do PC](docs/yoosee-reverse-engineering.md) documenta a descoberta UDP validada e o protocolo do SDK. A [análise do APK](docs/yoosee-mobile-protocol.md) mapeia luz, intercomunicador e SD, separando comandos encontrados de funções efetivamente testadas. O spotlight e a listagem de gravações SD estão integrados; reprodução/download do cartão permanecem pendentes. O teste experimental de retorno de áudio está em `tools/yoosee_audio_probe.py`.
+
+### Spotlight local
+
+Na tela inicial, use **Spotlight → Consultar estado** e depois **Ligar/Desligar**. O painel só mostra o novo estado após a confirmação e uma leitura da câmera. Em caso de falha, consulte novamente antes de repetir o comando. A descoberta confirma o ID cadastrado e obtém a porta UDP atual antes de cada operação; mudanças de IP continuam sendo tratadas em **Atualizar endereço**.
+
+O controle aparece apenas em câmeras com vínculo local. Nesta fase, a preparação é técnica: `tools/yoosee_pair_capture.py` importa uma captura autorizada que contenha a consulta tipo 12 e extrai o material de enquadramento da DLL PC verificada. Parâmetros: `PCAP --camera-ip IP --device-id ID --sdk-dll CAMINHO --output CAMINHO_PRIVADO/yoosee-pairings.json`. O arquivo deve ficar ao lado de `settings.json` na instalação, com permissão 0600. Não envie esse arquivo nem a captura ao repositório. O vínculo não é criado automaticamente a partir de um anúncio LAN, e sua duração após mudanças de conta/firmware ainda não foi estabelecida.
+
+### Consultar o cartão SD
+
+Na tela inicial, **Gravações no cartão SD** aparece para a câmera com vínculo Yoosee local. Escolha uma data e use **Consultar dias do mês** ou **Listar gravações**. A lista mostra até 50 registros por página, horários no fuso indicado na tela, duração e tipo. **Anterior/Próxima** consultam outras páginas. Trocar a data limpa a lista anterior.
+
+Esta função lista o catálogo do cartão; reprodução e download ainda não estão disponíveis. Nenhuma operação de exclusão/formatação é oferecida. O perfil atual aceita consultas de arquivos de até 24 horas e datas de até 32 dias. Não confunda um erro de consulta com cartão vazio.

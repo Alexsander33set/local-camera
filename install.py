@@ -71,6 +71,7 @@ def install(config, destination, binary=None, desktop=True, autostart=None):
     origins = {'__VIDEO_ORIGIN__': f'http://127.0.0.1:{config["video_port"]}',
                '__PANEL_ORIGIN__': f'http://127.0.0.1:{config["panel_port"]}'}
     manifest = json.loads((ROOT/'runtime-files.json').read_text())
+    origins['__ASSET_VERSION__'] = hashlib.sha256(b''.join((ROOT/'camera_local'/name).read_bytes() for name in manifest)).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix='.camera-local-stage-', dir=destination.parent) as tmp:
         stage = Path(tmp)
         for relative in manifest:

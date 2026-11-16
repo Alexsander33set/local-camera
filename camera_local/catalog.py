@@ -9,6 +9,24 @@ FIELDS = set(DEFAULTS) - set(PORTS)
 MAX_CAMERAS = 16
 
 
+def yoosee_identity(value):
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', value) or int(value) > 0xffffffffffffffff:
+        raise ValueError('Identificador Yoosee inválido.')
+    return value
+
+
+def identity_conflict(camera, found):
+    return any(camera.get(k) and found.get(k) and camera[k] != found[k]
+               for k in ('identity', 'yoosee_id'))
+
+
+def identity_matches(camera, found):
+    return not identity_conflict(camera, found) and any(
+        camera.get(k) and camera[k] == found.get(k) for k in ('identity', 'yoosee_id'))
+
+
 def identity(value):
     if not value:
         return ''
@@ -26,9 +44,9 @@ def normalize(raw):
                'cameras': [{**{k: legacy[k] for k in FIELDS}, 'id': 'camera',
                             'name': 'Minha câmera', 'identity': ''}]}
     allowed = {'version', 'cameras', 'discovery_interface', 'auto_discovery', *PORTS}
-    if set(raw) - allowed or type(raw.get('version')) is not int or raw.get('version') != 2:
+    if set(raw) - allowed or type(raw.get('version')) is not int or raw.get('version') not in (2, 3):
         raise ValueError('Versão ou campos de configuração inválidos.')
-    result = {'version': 2, **{k: raw.get(k, DEFAULTS[k]) for k in PORTS},
+    result = {'version': 3, **{k: raw.get(k, DEFAULTS[k]) for k in PORTS},
               'auto_discovery': raw.get('auto_discovery', False),
               'discovery_interface': raw.get('discovery_interface', ''), 'cameras': []}
     ports = [result[k] for k in PORTS]
@@ -42,9 +60,9 @@ def normalize(raw):
         raise ValueError('Escolha a rede para a busca automática.')
     if not isinstance(raw['cameras'], list) or len(raw['cameras']) > MAX_CAMERAS:
         raise ValueError('São permitidas até 16 câmeras.')
-    ids, identities, addresses, streams = set(), set(), set(), set()
+    ids, identities, yoosee_ids, addresses, streams = set(), set(), set(), set(), set()
     for item in raw['cameras']:
-        if not isinstance(item, dict) or set(item) - (FIELDS | {'id', 'name', 'identity'}):
+        if not isinstance(item, dict) or set(item) - (FIELDS | {'id', 'name', 'identity', 'yoosee_id'}):
             raise ValueError('Campos da câmera inválidos.')
         camera_id, name = item.get('id'), item.get('name')
         if not isinstance(camera_id, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,39}', camera_id) or camera_id in ids:
@@ -54,16 +72,20 @@ def normalize(raw):
         camera = validate_legacy({k: v for k, v in item.items() if k in FIELDS})
         camera = {k: camera[k] for k in FIELDS}
         camera.update(id=camera_id, name=name.strip(), identity=identity(item.get('identity', '')))
+        camera['yoosee_id'] = yoosee_identity(item.get('yoosee_id', ''))
         names = {camera_id, camera_id + '_leve'}
         if streams & names:
             raise ValueError('Nomes internos de fluxos em conflito.')
         streams.update(names)
         address = (camera['host'], camera['rtsp_port'])
-        if address in addresses or (camera['identity'] and camera['identity'] in identities):
+        if (address in addresses or (camera['identity'] and camera['identity'] in identities)
+                or (camera['yoosee_id'] and camera['yoosee_id'] in yoosee_ids)):
             raise ValueError('Esta câmera já está cadastrada.')
         addresses.add(address); ids.add(camera_id)
         if camera['identity']:
             identities.add(camera['identity'])
+        if camera['yoosee_id']:
+            yoosee_ids.add(camera['yoosee_id'])
         result['cameras'].append(camera)
     return result
 

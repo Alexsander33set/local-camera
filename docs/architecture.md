@@ -8,7 +8,9 @@ Navegador → go2rtc em loopback → fluxo RTSP autenticado da câmera.
 - `runtime-files.json`: lista explícita do conteúdo distribuído.
 - `install.py`: instalação por usuário, checksum do binário e geração de configuração privada.
 - `camera_local/settings.py`: validação e leitura da configuração.
-- `camera_local/control_server.py`: HTTP local, arquivos do painel, controles com parada temporizada e métricas limitadas em memória.
+- `camera_local/control_server.py`: HTTP local, arquivos do painel, controles com parada temporizada, métricas e eventos por sessão.
+- `camera_local/session_logs.py`: lista permitida de dados, registros JSONL, rotação, retenção e exportação ZIP privada.
+- `camera_local/service_runner.py`: supervisiona o processo, drena stdout/stderr e grava apenas classificações permitidas, sem URLs ou erros brutos.
 - `camera_local/abrir-camera`: início, parada e registro dos processos desta instalação.
 - `camera_local/web/`: reprodutores oficiais do go2rtc e adaptação MSE local.
 - `tests/`: testes sem câmera real.
@@ -23,7 +25,11 @@ O perfil `IPCProfilesToken1` e o caminho `/onvif/deviceio_service` funcionaram p
 
 MSE recebe MP4 fragmentado por WebSocket. A adaptação inicia após dois segundos de conteúdo e remove dados somente quando há pelo menos dez segundos de margem atrás do playhead. Lacunas são tratadas usando os intervalos reais de `SourceBuffer.buffered`, porque a remoção pode arredondar até um keyframe.
 
-O modo WebRTC usa apenas candidatos loopback. Permanece experimental, pois negociação de codec pode variar entre navegadores Linux. Métricas de readyState, quadros, buffer e conexão são encaminhadas ao painel por postMessage com validação de origem e janela; o servidor mantém até 100 amostras, sem persistência.
+O modo WebRTC usa apenas candidatos loopback. Permanece experimental, pois negociação de codec pode variar entre navegadores Linux. Métricas de readyState, quadros, buffer e conexão são encaminhadas ao painel por postMessage com validação de origem, janela e tentativa de reprodução. Há 100 amostras rápidas em memória e registros estruturados por sessão em disco, com amostras a cada 30 segundos e mudanças de estado imediatas. As sessões têm limite de 2 MiB, 10 sessões e 7 dias; os dois serviços têm até 2 MiB cada. A exportação ZIP exige o token local e não inclui configuração, URLs, texto bruto de erros, imagens ou áudio.
+
+A recuperação reinicia o transporte e a mídia, cancelando tentativas pendentes. Um socket antigo não pode alterar o estado de um socket novo. O watchdog considera uma preparação travada mesmo quando o elemento de vídeo está pausado, mas respeita uma pausa intencional. A busca automática de rede é suspensa quando as amostras mostram vídeo avançando e, sem progresso recente, fica limitada a uma execução a cada cinco minutos; a busca manual não depende da telemetria.
+
+O instalador calcula uma versão dos arquivos do runtime e a aplica às URLs do HTML do reprodutor e de seus módulos JavaScript. Isso evita misturar o painel atualizado com um módulo de vídeo antigo mantido no cache do navegador.
 
 ## Cadastro e descoberta
 
@@ -31,6 +37,10 @@ O modo WebRTC usa apenas candidatos loopback. Permanece experimental, pois negoc
 
 `manager.py` mantém o cadastro, revisão otimista, instâncias ONVIF por câmera e resultados temporários da descoberta. Alterações de câmera regeneram os fluxos e reiniciam somente o vídeo através do launcher; mudar preferências de descoberta dispensa esse reinício. A API reporta se a configuração foi salva mas o vídeo não pôde reiniciar. Atualizações entre arquivos não constituem uma transação resistente a qualquer falha de energia.
 
-`discovery.py` envia probes ONVIF WS-Discovery 2005/04 (NetworkVideoTransmitter), em uma interface Linux explícita, sem credenciais. Interfaces são enumeradas com ioctl da biblioteca padrão; não há dependência em nmap ou no comando ip. IPv6, descoberta entre VLANs, HTTPS para gerenciamento ONVIF e provisionamento de Wi-Fi não estão implementados. UUIDs são sugestões de identidade, nunca autorização automática para reenviar senhas.
+`discovery.py` executa ONVIF e Yoosee em paralelo e depois consulta RTSP. `yoosee_discovery.py` implementa o probe UDP/8899 (28 bytes, campos little-endian e ID de 64 bits), limitado a LANs `/24`–`/30`. IDs ficam em strings para evitar perda de precisão no JavaScript. O catálogo versão 3 mantém `identity` e `yoosee_id` separados e importa os formatos anteriores.
+
+`discovery.py` envia probes ONVIF WS-Discovery 2005/04 (NetworkVideoTransmitter), em uma interface Linux explícita, sem credenciais. Interfaces são enumeradas com ioctl da biblioteca padrão; não há dependência em nmap ou no comando ip. IPv6, descoberta entre VLANs, HTTPS para gerenciamento ONVIF e provisionamento de Wi-Fi não estão implementados. UUIDs e IDs Yoosee são sugestões de identidade, nunca autorização automática para reenviar senhas.
+
+A descoberta também consulta RTSP com `OPTIONS` sem credenciais para encontrar aparelhos que não anunciam ONVIF. Usa até 254 endereços na LAN selecionada (ou no `/24` deste computador para redes maiores), porta 554 e a primeira porta RTSP diferente cadastrada, 32 workers e orçamento de sete segundos. A resposta precisa identificar o protocolo RTSP; portas apenas abertas não geram candidatos. Resultados ONVIF, Yoosee e RTSP no mesmo IP são mesclados, preservando ambos os identificadores. Contradições no mesmo IP ou IDs duplicados entre IPs tornam o resultado ambíguo e bloqueiam vinculação. A correspondência com um cadastro exige ao menos uma identidade igual e nenhuma diferente. Um resultado somente RTSP pode ser vinculado com confirmação explícita, removendo a identidade antiga que não foi observada naquele endereço. A busca periódica opcional usa o mesmo caminho.
 
 Cada fonte é nomeada pelo ID interno da câmera; `_leve` identifica seu substream. O seletor de câmera é local a cada aba. Pedidos PTZ incluem o ID explícito. O cadastro fica bloqueado durante movimento para preservar o destino de Stop; movimentos concorrentes são recusados, e Stop permanece disponível. As particularidades do perfil Yoosee permanecem em `onvif.py`.

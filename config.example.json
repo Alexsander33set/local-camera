@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "panel_port": 1985,
   "video_port": 1984,
   "webrtc_port": 8555,
@@ -21,7 +21,8 @@
       "sub_path": "/onvif2",
       "id": "camera",
       "name": "Minha câmera",
-      "identity": ""
+      "identity": "",
+      "yoosee_id": ""
     }
   ]
 }

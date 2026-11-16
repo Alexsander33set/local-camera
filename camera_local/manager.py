@@ -8,37 +8,131 @@ import threading
 import time
 
 import discovery
-from catalog import normalize, public, FIELDS
+from catalog import normalize, public, FIELDS, identity_conflict, identity_matches
 from onvif import Controller
+from yoosee_control import Client as YooseeClient, load_pairings
+from yoosee_sd import list_page
+from yoosee_talk import TalkService
+from yoosee_audio import available as audio_available
 from settings import read, write, DEFAULTS
 from stream_config import write_go2rtc
 
 
 class Manager:
-    def __init__(self, path, apply=None):
+    def __init__(self, path, apply=None, observer=None):
         self.path = Path(path)
         self.config = normalize(read(path))
         self.controllers = {c['id']: Controller(c) for c in self.config['cameras']}
         self.lock = threading.RLock()
         self.scan_lock = threading.Lock()
+        self.light_lock = threading.Lock()
+        self.talk_service = TalkService()
         self.revision = 0
         self.results = {}
         self.scan_time = 0
         self.scan_error = ''
         self.apply = apply or self.restart_video
+        self.observer = observer or (lambda event, data: None)
+        self.playback_progress = {}
+        self.last_auto_scan = 0
+
+    def observe(self, event, **data):
+        try:
+            self.observer(event, data)
+        except OSError:
+            pass
+
+    def note_playback(self, camera_id, stats):
+        with self.lock:
+            if camera_id not in self.controllers:
+                return
+            point = (stats.get('time'), stats.get('decoded'))
+            previous = self.playback_progress.get(camera_id)
+            if stats.get('ready', 0) >= 2 and not stats.get('paused', True) and previous and point != previous[0]:
+                self.playback_progress[camera_id] = (point, time.monotonic())
+            else:
+                self.playback_progress[camera_id] = (point, previous[1] if previous else 0)
+
+    def automatic_scan(self):
+        with self.lock:
+            now = time.monotonic()
+            if not self.config['auto_discovery']:
+                return
+            if any(now - last < 90 for point, last in self.playback_progress.values()):
+                self.observe('discovery_skipped', reason='playing')
+                return
+            if self.last_auto_scan and now - self.last_auto_scan < 300:
+                self.observe('discovery_skipped', reason='cooldown')
+                return
+            interface = self.config['discovery_interface']
+            self.last_auto_scan = now
+        self.scan(interface)
 
     def view(self):
         with self.lock:
             config = public(self.config)
+            pairings = load_pairings(self.path.parent/'yoosee-pairings.json')
+            for camera in config['cameras']:
+                camera['spotlight_paired'] = camera.get('yoosee_id', '') in pairings
+                camera['yoosee_paired'] = camera['spotlight_paired']
+                camera['talk_available'] = camera['yoosee_paired'] and audio_available()
             config.update(revision=self.revision, networks=discovery.interfaces(),
-                          discovered=list(self.results.values()), discovery_error=self.scan_error)
+                          discovered=list(self.results.values()) if time.monotonic() - self.scan_time <= 120 else [],
+                          discovery_error=self.scan_error)
             return config
+
+    def spotlight(self, body):
+        if body.get('action') not in ('status', 'set'):
+            raise ValueError('Comando de luz inválido.')
+        if body['action'] == 'set' and type(body.get('enabled')) is not bool:
+            raise ValueError('Estado de luz inválido.')
+        if not self.light_lock.acquire(blocking=False):
+            raise BlockingIOError('Aguarde a confirmação da luz em andamento.')
+        try:
+            with self.lock:
+                camera = copy.deepcopy(self.camera(body.get('id')))
+                profile = load_pairings(self.path.parent/'yoosee-pairings.json').get(camera.get('yoosee_id', ''))
+            if profile is None:
+                raise ValueError('O controle de luz ainda não foi vinculado a esta câmera.')
+            with YooseeClient(camera, profile) as client:
+                enabled = client.set_light(body['enabled']) if body['action'] == 'set' else client.light_status()
+            return {'ok': True, 'id': camera['id'], 'enabled': enabled}
+        finally:
+            self.light_lock.release()
 
     def camera(self, camera_id):
         for camera in self.config['cameras']:
             if camera['id'] == camera_id:
                 return camera
         raise ValueError('Câmera não encontrada. Atualize a lista.')
+
+    def sd_list(self, body):
+        if body.get('kind') not in ('dates', 'files'):
+            raise ValueError('Consulta SD inválida.')
+        if not self.light_lock.acquire(blocking=False):
+            raise BlockingIOError('Aguarde a consulta da câmera em andamento.')
+        try:
+            with self.lock:
+                camera = copy.deepcopy(self.camera(body.get('id')))
+                profile = load_pairings(self.path.parent/'yoosee-pairings.json').get(camera.get('yoosee_id', ''))
+            if profile is None:
+                raise ValueError('A câmera ainda não tem vínculo Yoosee local.')
+            with YooseeClient(camera, profile) as client:
+                result = list_page(client, body.get('start_ms'), body.get('end_ms'),
+                                   body.get('page', 0), body['kind'] == 'dates')
+            return {'ok': True, 'id': camera['id'], **result}
+        finally:
+            self.light_lock.release()
+
+    def talk(self, body):
+        if body.get('action') != 'start':
+            return self.talk_service.action(body)
+        with self.lock:
+            camera = copy.deepcopy(self.camera(body.get('id')))
+            profile = load_pairings(self.path.parent/'yoosee-pairings.json').get(camera.get('yoosee_id', ''))
+            if profile is None or not audio_available():
+                raise ValueError('O interfone ainda não está disponível para esta câmera.')
+            return self.talk_service.start(camera, profile)
 
     def restart_video(self):
         # No camera URLs or passwords in subprocess arguments or responses.
@@ -48,6 +142,7 @@ class Manager:
 
     def persist(self, config, restart=True):
         config = normalize(config)
+        self.talk_service.cancel()
         old = self.config
         try:
             write(self.path, config)
@@ -85,11 +180,13 @@ class Manager:
                 if current and not fields.get('password'):
                     camera['password'] = current['password']
                 if not current:
-                    camera.update(id='cam_' + secrets.token_hex(6), identity='')
+                    camera.update(id='cam_' + secrets.token_hex(6), identity='', yoosee_id='')
                     camera['ptz_enabled'] = fields.get('ptz_enabled', False)
                     if body.get('discovery_id'):
                         result = self.result(body['discovery_id'])
-                        camera.update(host=result['host'], onvif_port=result['onvif_port'], identity=result['identity'])
+                        camera.update(host=result['host'], onvif_port=result.get('onvif_port', camera['onvif_port']),
+                                      rtsp_port=result.get('rtsp_port', camera['rtsp_port']), identity=result['identity'],
+                                      yoosee_id=result.get('yoosee_id', ''))
                 if body.get('confirm_credentials') is not True:
                     raise ValueError('Confirme o envio das credenciais à câmera informada.')
                 if current:
@@ -105,15 +202,18 @@ class Manager:
                     raise ValueError('Confirme o novo destino das credenciais.')
                 result = self.result(body.get('discovery_id')) if body.get('discovery_id') else None
                 if result:
-                    if current['identity'] and result['identity'] != current['identity']:
+                    if identity_conflict(current, result):
                         raise ValueError('Identificador diferente. Cadastre o aparelho separadamente.')
-                    new_host, epr, port = result['host'], result['identity'], result['onvif_port']
+                    new_host, epr, port = result['host'], result['identity'], result.get('onvif_port', current['onvif_port'])
                 else:
                     new_host, epr, port = body.get('host'), '', current['onvif_port']
                     # A manual change cannot retain an identity that has not been observed there.
                 for camera in config['cameras']:
                     if camera['id'] == camera_id:
-                        camera.update(host=new_host, identity=epr, onvif_port=port)
+                        camera.update(host=new_host, identity=epr, onvif_port=port,
+                                      yoosee_id=result.get('yoosee_id', '') if result else '')
+                        if result and 'rtsp_port' in result:
+                            camera['rtsp_port'] = result['rtsp_port']
             elif action == 'preferences':
                 config.update(auto_discovery=body.get('auto_discovery'), discovery_interface=body.get('interface'))
             else:
@@ -133,25 +233,42 @@ class Manager:
             raise ValueError('Mais de um aparelho anunciou essa identidade. Use cadastro manual e confira o dispositivo.')
         return result
 
-    def scan(self, interface):
+    def scan(self, interface, include_rtsp=True):
         if not self.scan_lock.acquire(blocking=False):
             raise BlockingIOError('Uma busca já está em andamento.')
         try:
             if self.scan_time and time.monotonic() - self.scan_time < 10:
                 raise BlockingIOError('Aguarde dez segundos entre buscas.')
             with self.lock:
-                self.scan_time = time.monotonic()
-                self.results = {}
-            results = discovery.discover(interface)
+                previous = dict(self.results)
+                ports = tuple(dict.fromkeys([554] + [c['rtsp_port'] for c in self.config['cameras']]))[:2]
+            started = time.monotonic()
+            self.observe('discovery_start', rtsp=include_rtsp)
+            try:
+                results = discovery.discover(interface, include_rtsp=include_rtsp, rtsp_ports=ports)
+            except Exception:
+                with self.lock:
+                    self.scan_time = time.monotonic()
+                    self.results = {}
+                self.observe('discovery_failed', duration_ms=round((time.monotonic() - started) * 1000))
+                raise
             with self.lock:
-                identities = [r['identity'] for r in results if r['identity']]
+                identifiers = {field: [r[field] for r in results if r.get(field)]
+                               for field in ('identity', 'yoosee_id')}
                 self.results = {}
                 for r in results:
-                    key = secrets.token_urlsafe(16)
-                    matches = [c['id'] for c in self.config['cameras'] if c['identity'] and c['identity'] == r['identity']]
+                    # A periodic refresh must not invalidate an unchanged destination.
+                    key = next((key for key, old in previous.items()
+                                if {k: v for k, v in old.items() if k not in ('discovery_id', 'matches', 'ambiguous')} == r),
+                               None) or secrets.token_urlsafe(16)
+                    ambiguous = bool(r.get('identity_conflict') or r.get('duplicate_identity') or any(
+                        r.get(field) and identifiers[field].count(r[field]) > 1 for field in identifiers))
+                    matches = [c['id'] for c in self.config['cameras'] if not ambiguous and identity_matches(c, r)]
                     self.results[key] = {**r, 'discovery_id': key, 'matches': matches,
-                                         'ambiguous': bool(r['identity'] and identities.count(r['identity']) > 1)}
+                                         'ambiguous': ambiguous}
+                self.scan_time = time.monotonic()
                 self.scan_error = ''
+                self.observe('discovery_end', count=len(results), duration_ms=round((time.monotonic() - started) * 1000))
                 return self.view()
         finally:
             self.scan_lock.release()
@@ -159,11 +276,8 @@ class Manager:
     def background(self):
         while True:
             time.sleep(60)
-            with self.lock:
-                enabled, interface = self.config['auto_discovery'], self.config['discovery_interface']
-            if enabled:
-                try:
-                    self.scan(interface)
-                except Exception:
-                    with self.lock:
-                        self.scan_error = 'Busca automática indisponível. Confira a interface de rede.'
+            try:
+                self.automatic_scan()
+            except Exception:
+                with self.lock:
+                    self.scan_error = 'Busca automática indisponível. Confira a interface de rede.'

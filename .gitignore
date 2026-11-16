@@ -18,3 +18,11 @@ diagnostic-*.json
 playback-*.json
 
 node_modules/
+logs/
+yoosee-pairings.json
+*.pcap
+*.pcapng
+*.amr
+*.pcm
+*.wav
+recordings-cache/

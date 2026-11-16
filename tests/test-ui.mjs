@@ -6,10 +6,13 @@ const html = readFileSync(new URL('../camera_local/index.html', import.meta.url)
 const script = readFileSync(new URL('../camera_local/app.js', import.meta.url), 'utf8').replaceAll('__VIDEO_ORIGIN__', 'http://127.0.0.1:1984');
 const defaults = {host:'192.168.50.20', username:'admin',name:'Entrada',id:'camera',identity:'',rtsp_port:554,onvif_port:5000,main_path:'/onvif1',sub_path:'/onvif2',ptz_enabled:false,ptz_path:'/onvif/deviceio_service',profile:'IPCProfilesToken1',step_seconds:.8,firmware:'fixture'};
 async function tick() { for (let n=0;n<4;n++) await new Promise(resolve => setTimeout(resolve, 0)); }
-async function setup(cameras = []) {
-  const dom = new JSDOM(html, {url:'http://127.0.0.1:1985/', runScripts:'outside-only'});
+async function setup(cameras = [], fixtures = {}) {
+  const dom = new JSDOM(html, {url:fixtures.url || 'http://127.0.0.1:1985/', runScripts:'outside-only'});
   const w = dom.window, calls = [];
-  let catalog = {cameras,revision:0,networks:[{name:'eth0',network:'192.168.50.0/24'}],discovery_interface:'',auto_discovery:false,discovered:[]};
+  let poll;
+  const interval = w.setInterval.bind(w);
+  w.setInterval = (callback, delay) => { if (delay === 30000) poll = callback; return interval(callback, delay); };
+  let catalog = {cameras,revision:0,networks:[{name:'eth0',network:'192.168.50.0/24'}],discovery_interface:'',auto_discovery:false,discovered:[],...fixtures.catalog};
   w.HTMLElement.prototype.scrollIntoView = () => {};
   w.AbortSignal = globalThis.AbortSignal;
   w.confirm = () => false;
@@ -19,7 +22,17 @@ async function setup(cameras = []) {
     let result = {ok:true};
     if(path === '/api/status') result = {csrf:'test-token'};
     if(path === '/api/catalog') result = catalog;
-    if(path === '/api/discover') result = {catalog};
+    if(path === '/api/spotlight' && fixtures.spotlight) return fixtures.spotlight(body);
+    if(path === '/api/sd-list' && fixtures.sd) return fixtures.sd(body);
+    if(path === '/api/discover') {
+      if (fixtures.discover) return fixtures.discover(body, structuredClone(catalog));
+      result = {catalog};
+    }
+    if(path === '/api/rebind') {
+      const found = catalog.discovered.find(r=>r.discovery_id===body.discovery_id);
+      catalog = {...catalog,revision:catalog.revision+1,cameras:catalog.cameras.map(c=>c.id===body.id?{...c,host:found?.host || body.host,identity:found?.identity || '',yoosee_id:found?.yoosee_id || ''}:c)};
+      result = {catalog,camera_id:body.id};
+    }
     if(path === '/api/save') {
       const camera = {...defaults,...body.camera,id:body.id || 'cam_new'}; delete camera.password;
       catalog = {...catalog,revision:catalog.revision+1,cameras:body.id ? catalog.cameras.map(c=>c.id===body.id?camera:c) : [...catalog.cameras,camera]};
@@ -28,8 +41,77 @@ async function setup(cameras = []) {
     return {ok:true,json:async()=>structuredClone(result)};
   };
   w.eval(script); await tick();
-  return {w,calls,dom,setCatalog(value){catalog={...catalog,...value};},$:(s)=>w.document.querySelector(s)};
+  return {w,calls,dom,setCatalog(value){catalog={...catalog,...value};},async poll(){await poll();await tick();},$:(s)=>w.document.querySelector(s)};
 }
+
+test('spotlight requires a confirmed state and clears it after a failed write', async () => {
+  let fail = false;
+  const t = await setup([{...defaults,yoosee_id:'123',spotlight_paired:true}], {
+    spotlight: async body => ({ok:!fail,json:async()=>fail ? {error:'Sem confirmação'} : {ok:true,id:body.id,enabled:body.action==='set' ? body.enabled : false}})
+  });
+  try {
+    assert.equal(t.$('#spotlight-toggle').disabled,true);
+    t.$('#spotlight-refresh').click(); await tick();
+    assert.equal(t.$('#spotlight-toggle').disabled,false);
+    t.$('#spotlight-toggle').click(); await tick();
+    assert.deepEqual(t.calls.filter(c=>c.path==='/api/spotlight').at(-1).body,{id:'camera',action:'set',enabled:true});
+    assert.equal(t.$('#spotlight-toggle').textContent,'Desligar');
+    fail=true;t.$('#spotlight-toggle').click();await tick();
+    assert.equal(t.$('#spotlight-toggle').disabled,true);
+    assert.match(t.$('#spotlight-status').textContent,/Sem confirmação/);
+  } finally {t.dom.window.close();}
+});
+
+test('spotlight discards a late response after the selected camera changes', async () => {
+  let resolve;
+  const t = await setup([{...defaults,spotlight_paired:true}, {...defaults,id:'other',spotlight_paired:true}], {
+    spotlight: () => new Promise(r=>{resolve=r;})
+  });
+  try {
+    t.$('#spotlight-refresh').click();await tick();
+    assert.equal(t.$('#camera-select').disabled,true);
+    t.$('#camera-select').value='other';t.$('#camera-select').dispatchEvent(new t.w.Event('change'));
+    resolve({ok:true,json:async()=>({ok:true,id:'camera',enabled:true})});await tick();
+    assert.equal(t.$('#spotlight-toggle').disabled,true);
+    assert.match(t.$('#spotlight-status').textContent,/Consulte/);
+  } finally {t.dom.window.close();}
+});
+
+test('SD pagination uses explicit pages, safe text and clears results on date change', async () => {
+  const t = await setup([{...defaults,yoosee_paired:true,spotlight_paired:true}], {sd:async body=>({ok:true,json:async()=>({
+    ok:true,id:body.id,page:body.page,pages:3,count:1,entries:[{start_ms:body.start_ms,duration_ms:65979,type:'<img src=x>'}]
+  })})});
+  try {
+    assert.equal(t.calls.some(c=>c.path==='/api/sd-list'),false);
+    assert.equal(t.$('#sd-section').hidden,false);
+    t.$('#sd-date').value='2026-11-14';t.$('#sd-files').click();await tick();
+    assert.equal(t.$('#sd-rows img'),null);
+    assert.equal(t.$('#sd-rows td:last-child').textContent,'<img src=x>');
+    assert.equal(t.$('#sd-prev').disabled,true);
+    t.$('#sd-next').click();await tick();
+    assert.equal(t.calls.filter(c=>c.path==='/api/sd-list').at(-1).body.page,1);
+    assert.match(t.$('#sd-page').textContent,/2 de 3/);
+    t.$('#sd-date').value='2026-11-13';t.$('#sd-date').dispatchEvent(new t.w.Event('change'));
+    assert.equal(t.$('#sd-results').hidden,true);
+    assert.equal(t.$('#sd-next').disabled,true);
+  } finally {t.dom.window.close();}
+});
+
+test('SD failure clears old entries and releases camera and light controls', async () => {
+  let fail=false;
+  const t = await setup([{...defaults,yoosee_paired:true,spotlight_paired:true}], {sd:async body=>({ok:!fail,json:async()=>fail ? {error:'SD indisponível'} : {
+    id:body.id,page:0,pages:2,entries:[{start_ms:body.start_ms,duration_ms:10,type:'allday'}]
+  }})});
+  try {
+    t.$('#sd-files').click();await tick();fail=true;
+    t.$('#sd-next').click();await tick();
+    assert.equal(t.$('#sd-results').hidden,true);
+    assert.equal(t.$('#sd-rows').children.length,0);
+    assert.match(t.$('#sd-status').textContent,/SD indisponível/);
+    assert.equal(t.$('#camera-select').disabled,false);
+    assert.equal(t.$('#spotlight-refresh').disabled,false);
+  } finally {t.dom.window.close();}
+});
 
 test('first run opens setup without starting a stream; saving clears the password', async () => {
   const t = await setup();
@@ -48,7 +130,7 @@ test('first run opens setup without starting a stream; saving clears the passwor
     assert.equal(t.$('#camera-select').value,'cam_new');
     assert.equal(t.$('#video').src,'about:blank');
     t.w.location.hash='home';await tick();
-    assert.match(t.$('#video').src,/src=cam_new$/);
+    assert.equal(new URL(t.$('#video').src).searchParams.get('src'),'cam_new');
     assert.equal(t.w.localStorage.length,0);
   } finally {t.dom.window.close();}
 });
@@ -58,7 +140,7 @@ test('selection scopes playback and movement to the selected camera', async () =
   try {
     t.$('#camera-select').value='cam_two';t.$('#camera-select').dispatchEvent(new t.w.Event('change'));
     t.$('#quality').value='camera_leve';t.$('#quality').dispatchEvent(new t.w.Event('change'));
-    assert.match(t.$('#video').src,/src=cam_two_leve$/);
+    assert.equal(new URL(t.$('#video').src).searchParams.get('src'),'cam_two_leve');
     t.$('.up').click();await tick();
     assert.equal(t.calls.find(c=>c.path==='/api/move').body.id,'cam_two');
   } finally {t.dom.window.close();}
@@ -108,7 +190,7 @@ test('navigation separates cameras and preferences; breadcrumb returns home', as
   assert.equal(t.$('#breadcrumb-section').hidden,false);
   t.$('.breadcrumbs a').click();await tick();
   assert.equal(t.$('#camera-view').hidden,false);
-  assert.match(t.$('#video').src,/src=camera$/);
+  assert.equal(new URL(t.$('#video').src).searchParams.get('src'),'camera');
  } finally {t.dom.window.close();}
 });
 
@@ -126,4 +208,254 @@ test('theme persists only appearance; classified errors show no raw server data'
   t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'http://127.0.0.1:1984',source:t.$('#video').contentWindow,data:{type:'camera-video-failure',code:'__proto__'}}));
   assert.match(t.$('#connection-detail').textContent,/não foi identificada/);
  } finally {t.dom.window.close();}
+});
+
+const identity = 'urn:uuid:12345678-1234-1234-1234-123456789012';
+const discovered = (host, id, extra = {}) => ({host,identity,onvif_port:5000,matches:['camera'],discovery_id:id,ambiguous:false,...extra});
+function choose(t, selector, value) {
+  if (selector === '#rebind-results') {
+    const input = value ? t.$(`${selector} input[value="${value}"]`) : t.$('#rebind-manual');
+    input.click();
+    return;
+  }
+  t.$(selector).value = value;
+  t.$(selector).dispatchEvent(new t.w.Event('change'));
+}
+
+test('address recovery searches in place and only applies the selected IP after consent', async () => {
+  const t = await setup([{...defaults,identity},{...defaults,id:'other',host:'192.168.50.21'}]);
+  try {
+    t.$('#connection-rebind').click();await tick();
+    assert.equal(t.$('#rebind-panel').hidden,false);
+    assert.equal(t.$('#rebind-network').value,'eth0');
+    assert.equal(t.$('#apply-rebind').disabled,true);
+    const found = [discovered('192.168.50.22','different',{identity:'other-identity',matches:[]}),discovered('192.168.50.98','duplicate',{ambiguous:true}),discovered('192.168.50.99','new-ip')];
+    t.setCatalog({discovered:found});
+    t.$('#rebind-discover').click();await tick();
+    assert.deepEqual(t.calls.find(c=>c.path==='/api/discover').body,{interface:'eth0'});
+    assert.equal(t.$('#rebind-panel').hidden,false);
+    assert.match(t.$('#rebind-discovery-status').textContent,/3 dispositivo/);
+    assert.match(t.$('#rebind-results input[value="new-ip"]').closest('label').textContent,/Possível novo endereço de Entrada/);
+    assert.equal(t.$('#rebind-results input[value="different"]').disabled,true);
+    assert.equal(t.$('#rebind-results input[value="duplicate"]').disabled,true);
+    choose(t,'#rebind-results','new-ip');
+    assert.equal(t.$('#rebind-host').value,'192.168.50.99');
+    assert.equal(t.$('#rebind-host').readOnly,true);
+    assert.equal(t.$('#rebind-confirm').checked,false);
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+    t.$('#rebind-confirm').checked=true;
+    t.$('#rebind-confirm').dispatchEvent(new t.w.Event('change'));
+    t.$('#apply-rebind').click();await tick();
+    const request = t.calls.find(c=>c.path==='/api/rebind');
+    assert.deepEqual(request.body,{id:'camera',revision:0,discovery_id:'new-ip',host:'192.168.50.99',confirm_credentials:true});
+    assert.equal(t.$('#camera-address').textContent,'192.168.50.99');
+    assert.equal(t.w.location.hash,'#home');
+    assert.match(t.$('#registered').textContent,/192\.168\.50\.21/);
+  } finally {t.dom.window.close();}
+});
+
+test('cached suggestions and manual fallback reset consent when the destination changes', async () => {
+  const t = await setup([{...defaults}],{catalog:{discovered:[discovered('192.168.50.98','first'),discovered('192.168.50.99','second')]}});
+  try {
+    t.$('#connection-rebind').click();await tick();
+    assert.equal(t.$('#rebind-results').children.length,2);
+    assert.equal(t.calls.some(c=>c.path==='/api/discover'),false);
+    choose(t,'#rebind-results','first');
+    t.$('#rebind-confirm').checked=true;
+    choose(t,'#rebind-results','second');
+    assert.equal(t.$('#rebind-confirm').checked,false);
+    assert.equal(t.$('#rebind-host').value,'192.168.50.99');
+    choose(t,'#rebind-results','');
+    assert.equal(t.$('#rebind-host').readOnly,false);
+    assert.equal(t.$('#rebind-host').value,'');
+    t.$('#rebind-host').value='192.168.50.100';
+    t.$('#rebind-confirm').checked=true;
+    t.$('#rebind-host').dispatchEvent(new t.w.Event('input'));
+    assert.equal(t.$('#rebind-confirm').checked,false);
+    t.$('#rebind-confirm').checked=true;
+    t.$('#rebind-confirm').dispatchEvent(new t.w.Event('change'));
+    t.$('#apply-rebind').click();await tick();
+    assert.equal(t.calls.find(c=>c.path==='/api/rebind').body.discovery_id,null);
+    assert.equal(t.calls.find(c=>c.path==='/api/rebind').body.host,'192.168.50.100');
+  } finally {t.dom.window.close();}
+});
+
+test('search loading and failure discard old selections and leave manual entry available', async () => {
+  let finish;
+  const t = await setup([{...defaults,identity}],{
+    catalog:{discovered:[discovered('192.168.50.99','old')]},
+    discover:()=>new Promise(resolve=>{finish=resolve;})
+  });
+  try {
+    t.$('#connection-rebind').click();await tick();
+    choose(t,'#rebind-results','old');
+    t.$('#rebind-confirm').checked=true;
+    t.$('#rebind-discover').click();await tick();
+    assert.equal(t.$('#rebind-discover').disabled,true);
+    assert.equal(t.$('#apply-rebind').disabled,true);
+    assert.equal(t.$('#rebind-confirm').checked,false);
+    assert.equal(t.$('#rebind-host').value,'');
+    assert.match(t.$('#rebind-discovery-status').textContent,/Buscando/);
+    finish({ok:false,json:async()=>({error:'Rede indisponível. Escolha uma interface local ativa.'})});await tick();
+    assert.equal(t.$('#rebind-discover').disabled,false);
+    assert.equal(t.$('#rebind-results').children.length,0);
+    assert.equal(t.$('#rebind-host').readOnly,false);
+    assert.match(t.$('#rebind-discovery-status').textContent,/Rede indisponível/);
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+  } finally {t.dom.window.close();}
+});
+
+test('multiple networks require a choice and empty discovery explains manual recovery', async () => {
+  const t = await setup([{...defaults}],{catalog:{networks:[{name:'eth0',network:'192.168.50.0/24'},{name:'wifi0',network:'192.168.60.0/24'}]}});
+  try {
+    t.$('#connection-rebind').click();await tick();
+    assert.equal(t.$('#rebind-discover').disabled,true);
+    choose(t,'#rebind-network','wifi0');
+    t.$('#rebind-discover').click();await tick();
+    assert.equal(t.calls.find(c=>c.path==='/api/discover').body.interface,'wifi0');
+    assert.match(t.$('#rebind-discovery-status').textContent,/Nenhum dispositivo de vídeo encontrado/);
+    assert.equal(t.$('#rebind-host').readOnly,false);
+    assert.equal(t.$('#rebind-results').children.length,0);
+    t.$('#rebind-manual').click();
+    assert.equal(t.$('#rebind-manual-fields').hidden,false);
+  } finally {t.dom.window.close();}
+});
+
+test('RTSP-only cameras can recover an ONVIF-linked entry with a clear destination review', async () => {
+  const found = {host:'192.168.50.99',rtsp_port:554,identity:'',source:'rtsp',matches:[],discovery_id:'rtsp-only',ambiguous:false};
+  const t = await setup([{...defaults,identity}],{catalog:{discovered:[found]}});
+  try {
+    t.$('#connection-rebind').click();await tick();
+    assert.equal(t.$('#settings-intro').hidden,true);
+    assert.equal(t.$('#settings-title').textContent,'Atualizar endereço');
+    assert.equal(t.$('#rebind-review').hidden,true);
+    const radio=t.$('#rebind-results input');
+    assert.equal(radio.disabled,false);
+    assert.match(radio.closest('label').textContent,/RTSP\/NVR disponível/);
+    radio.click();
+    assert.equal(t.$('#rebind-review').hidden,false);
+    assert.equal(t.$('#rebind-old-host').textContent,defaults.host);
+    assert.equal(t.$('#rebind-new-host').textContent,found.host);
+    assert.match(t.$('#rebind-result-hint').textContent,/serviço de vídeo respondeu/);
+    assert.match(t.$('#rebind-identity-hint').textContent,/vínculo ONVIF anterior será removido/);
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+    t.$('#rebind-confirm').click();
+    t.$('#apply-rebind').click();await tick();
+    assert.equal(t.calls.find(c=>c.path==='/api/rebind').body.discovery_id,'rtsp-only');
+    assert.equal(t.w.location.hash,'#home');
+  } finally {t.dom.window.close();}
+});
+
+test('reloading or navigating back restores the action and camera from the route', async () => {
+  const second = {...defaults,id:'cam_two',name:'Fundos',host:'192.168.50.21'};
+  const cameras = [defaults, second];
+  const t = await setup(cameras, {url:'http://127.0.0.1:1985/#cameras'});
+  let reopened;
+  try {
+    t.w.document.querySelectorAll('#registered li')[1].querySelectorAll('button')[0].click();
+    const editUrl = t.w.location.href;
+    reopened = await setup(cameras, {url:editUrl});
+    assert.equal(reopened.$('#camera-form').hidden,false);
+    assert.equal(reopened.$('#camera-name').value,second.name);
+    assert.equal(reopened.$('#camera-password').value,'');
+    reopened.w.close();
+
+    t.w.location.hash = 'cameras'; await tick();
+    t.w.document.querySelectorAll('#registered li')[1].querySelectorAll('button')[1].click();
+    t.$('#rebind-manual').click();
+    t.$('#rebind-host').value = '192.168.50.99';
+    t.$('#rebind-host').dispatchEvent(new t.w.Event('input'));
+    t.$('#rebind-confirm').click();
+    assert.equal(t.$('#apply-rebind').disabled,false);
+    reopened = await setup(cameras, {url:t.w.location.href});
+    assert.equal(reopened.$('#camera-form').hidden,true);
+    assert.equal(reopened.$('#rebind-old-host').textContent,second.host);
+    assert.equal(reopened.$('#rebind-host').value,'');
+    assert.equal(reopened.$('#rebind-confirm').checked,false);
+    assert.equal(reopened.$('#apply-rebind').disabled,true);
+    assert.equal(reopened.$('#settings-title').textContent,'Atualizar endereço');
+
+    t.w.history.go(-2); await tick();
+    assert.equal(t.w.location.href,editUrl);
+    assert.equal(t.$('#camera-name').value,second.name);
+    assert.equal(t.$('#rebind-panel').hidden,true);
+  } finally {t.w.close(); reopened?.w.close();}
+});
+
+test('old and missing camera routes return to the list without targeting another device', async () => {
+  for (const route of ['cameras/edit','cameras/rebind/cam_removed']) {
+    const t = await setup([defaults], {url:`http://127.0.0.1:1985/#${route}`});
+    try {
+      assert.equal(t.w.location.hash,'#cameras');
+      assert.equal(t.$('#editor-screen').hidden,true);
+      assert.match(t.$('#settings-status').textContent,/identificar a câmera/);
+    } finally {t.w.close();}
+  }
+});
+
+test('catalog refresh keeps the focused camera action and updates its data', async () => {
+  const t = await setup([defaults], {url:'http://127.0.0.1:1985/#cameras'});
+  try {
+    const edit = t.$('#registered button');
+    edit.focus();
+    await t.poll();
+    assert.equal(t.w.document.activeElement, edit);
+    t.setCatalog({cameras:[{...defaults,name:'Portão'}],revision:1});
+    await t.poll();
+    assert.equal(t.w.document.activeElement, edit);
+    assert.match(t.$('#registered').textContent,/Portão/);
+    edit.click();
+    assert.equal(t.$('#camera-name').value,'Portão');
+    t.w.location.hash = 'cameras'; await tick();
+    edit.focus();
+    t.setCatalog({cameras:[],revision:2});
+    await t.poll();
+    assert.equal(t.w.document.activeElement,t.$('#open-discovery'));
+    assert.equal(t.$('#registered-empty').hidden,false);
+  } finally {t.w.close();}
+});
+
+test('a periodic catalog refresh keeps consent for an unchanged discovery result', async () => {
+  const found = discovered('192.168.50.99','stable');
+  const t=await setup([{...defaults}],{catalog:{discovered:[found],auto_discovery:true}});
+  try {
+    t.$('#connection-rebind').click();await tick();
+    choose(t,'#rebind-results','stable');
+    t.$('#rebind-confirm').click();
+    await t.poll();
+    assert.equal(t.$('#rebind-results input').checked,true);
+    assert.equal(t.$('#rebind-confirm').checked,true);
+    assert.equal(t.$('#apply-rebind').disabled,false);
+    t.setCatalog({discovered:[]});
+    await t.poll();
+    assert.equal(t.$('#rebind-confirm').checked,false);
+    assert.equal(t.$('#apply-rebind').disabled,true);
+    assert.equal(t.$('#rebind-host').value,'');
+  } finally {t.dom.window.close();}
+});
+
+test('Yoosee identity recovers a changed IP and contradictory identities stay blocked', async () => {
+  const yoosee_id = '18446744073709551615';
+  const items = [
+    discovered('192.168.50.97','conflict',{yoosee_id:'42'}),
+    discovered('192.168.50.98','duplicate',{identity:'',yoosee_id,ambiguous:true,matches:[]}),
+    discovered('192.168.50.99','yoosee',{identity:'',yoosee_id,source:'yoosee'})
+  ];
+  const t = await setup([{...defaults,identity,yoosee_id}],{catalog:{discovered:items}});
+  try {
+    assert.match(t.$('#registered').textContent,/Yoosee: 18446744073709551615/);
+    t.$('#connection-rebind').click();await tick();
+    assert.equal(t.$('#rebind-results input[value="conflict"]').disabled,true);
+    assert.equal(t.$('#rebind-results input[value="duplicate"]').disabled,true);
+    assert.equal(t.$('#rebind-results input[value="yoosee"]').disabled,false);
+    choose(t,'#rebind-results','yoosee');
+    assert.equal(t.$('#apply-rebind').disabled,true);
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+    t.$('#rebind-confirm').checked=true;
+    t.$('#rebind-confirm').dispatchEvent(new t.w.Event('change'));
+    t.$('#apply-rebind').click();await tick();
+    assert.equal(t.calls.find(c=>c.path==='/api/rebind').body.discovery_id,'yoosee');
+    assert.equal(t.$('#camera-address').textContent,'192.168.50.99');
+    assert.match(t.$('#registered').textContent,/Yoosee: 18446744073709551615/);
+  } finally {t.dom.window.close();}
 });

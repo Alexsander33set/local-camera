@@ -316,8 +316,9 @@ export class VideoRTC extends HTMLElement {
 
         this.ws = new WebSocket(this.wsURL);
         this.ws.binaryType = 'arraybuffer';
-        this.ws.addEventListener('open', () => this.onopen());
-        this.ws.addEventListener('close', () => this.onclose());
+        const socket = this.ws;
+        socket.addEventListener('open', () => { if (this.ws === socket) this.onopen(); });
+        socket.addEventListener('close', () => { if (this.ws === socket) this.onclose(); });
 
         return true;
     }
@@ -349,7 +350,9 @@ export class VideoRTC extends HTMLElement {
         // CONNECTING => OPEN
         this.wsState = WebSocket.OPEN;
 
-        this.ws.addEventListener('message', ev => {
+        const socket = this.ws;
+        socket.addEventListener('message', ev => {
+            if (this.ws !== socket) return;
             if (typeof ev.data === 'string') {
                 const msg = JSON.parse(ev.data);
                 for (const mode in this.onmessage) {
@@ -487,6 +490,11 @@ export class VideoRTC extends HTMLElement {
             this.ondata = data => {
                 if (sb.updating || bufLen > 0) {
                     const b = new Uint8Array(data);
+                    if (b.byteLength > buf.length - bufLen) {
+                        bufLen = 0;
+                        this.dispatchEvent(new CustomEvent('stream-recovery-needed'));
+                        return;
+                    }
                     buf.set(b, bufLen);
                     bufLen += b.byteLength;
                     // console.debug('VideoRTC.buffer', b.byteLength, bufLen);

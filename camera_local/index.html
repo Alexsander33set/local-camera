@@ -1,22 +1,22 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera local</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Câmera local</title><link rel="stylesheet" href="/style.css"><script defer src="/talk.js"></script><script defer src="/app.js"></script></head>
 <body><header class="app-header"><a href="#home" class="brand" aria-label="Câmera local, início">Câmera local</a><nav aria-label="Navegação principal"><a href="#home" data-page="home">Início</a><a href="#cameras" data-page="cameras">Câmeras</a><a href="#preferences" data-page="preferences">Preferências</a></nav><span class="local">Somente neste computador</span></header>
 <nav class="breadcrumbs" aria-label="Caminho de navegação"><a href="#home">Início</a><span id="breadcrumb-section" hidden> / <a href="#cameras">Câmeras</a></span><span id="breadcrumb-current" aria-current="page"></span></nav>
 <div id="settings-status" role="status" aria-live="polite" hidden></div>
 <section id="preferences-panel" hidden aria-labelledby="preferences-title"><h1 id="preferences-title">Preferências do painel</h1><p class="hint">Ajuste a aparência e a busca de dispositivos. As credenciais ficam nas configurações de cada câmera.</p><section class="preference-section"><h2>Aparência</h2><label for="theme">Tema</label><select id="theme"><option value="system">Acompanhar o sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select><p class="hint">Esta preferência é salva apenas neste navegador.</p></section><section class="preference-section"><h2>Busca de dispositivos</h2><label for="preference-network">Rede para a busca automática</label><select id="preference-network"></select>
-<label class="check"><input id="auto-discovery" type="checkbox">Avisar sobre possíveis mudanças de endereço</label><p class="hint">Consulta a rede a cada minuto, sem enviar senhas. A troca de IP continua exigindo sua confirmação.</p><button id="save-preferences" type="button">Salvar preferência de busca</button></section><section class="preference-section"><h2>Acesso local</h2><p>Após reiniciar o computador, abra Câmera local pelo menu. Se você habilitou a inicialização automática, pode abrir diretamente seu favorito após entrar no desktop.</p></section></section>
+<label class="check"><input id="auto-discovery" type="checkbox">Avisar sobre possíveis mudanças de endereço</label><p class="hint">Busca quando não há vídeo avançando, com intervalo mínimo de cinco minutos entre buscas automáticas. A troca de IP continua exigindo sua confirmação.</p><button id="save-preferences" type="button">Salvar preferência de busca</button></section><section class="preference-section"><h2>Diagnóstico e registros</h2><p>Uma sessão é criada a cada abertura ou recarga desta página. Os registros guardam falhas, reconexões e amostras do reprodutor, sem imagens, senhas ou URLs de acesso.</p><p class="hint">Até 10 sessões por 7 dias, com limite de 2 MiB por sessão. Os serviços de vídeo e controle usam até 2 MiB cada, com rotação diária ou por tamanho.</p><button id="download-diagnostics" type="button">Baixar diagnóstico</button><p id="diagnostics-status" role="status" class="hint"></p></section><section class="preference-section"><h2>Acesso local</h2><p>Após reiniciar o computador, abra Câmera local pelo menu. Se você habilitou a inicialização automática, pode abrir diretamente seu favorito após entrar no desktop.</p></section></section>
 <nav class="camera-bar" aria-label="Câmeras"><label for="camera-select">Câmera</label><select id="camera-select" disabled><option>Carregando…</option></select><button id="manage" type="button" aria-expanded="false" aria-controls="settings-panel">Gerenciar câmeras</button><span id="change-notice" role="status"></span></nav>
 <section id="settings-panel" hidden aria-labelledby="settings-title">
  <div class="section-title"><h1 id="settings-title">Câmeras</h1><button id="close-settings" type="button">Voltar ao início</button></div>
- <p class="hint">Cadastre câmeras da sua rede. As senhas ficam neste computador e não aparecem na lista.</p>
+ <p id="settings-intro" class="hint">Cadastre câmeras da sua rede. As senhas ficam neste computador e não aparecem na lista.</p>
  <div class="settings-columns">
   <section id="discovery-screen" aria-labelledby="discovery-title"><h3 id="discovery-title">Buscar na rede</h3>
    <label for="network">Rede deste computador</label><select id="network"></select>
    <button id="discover" type="button">Buscar câmeras</button>
-   <p class="hint">Busca ONVIF, sem enviar senhas. A câmera precisa estar ligada, na mesma rede e com descoberta habilitada.</p>
+   <p class="hint">Procura câmeras ONVIF, Yoosee e dispositivos com vídeo RTSP/NVR na rede escolhida, sem enviar senhas. Pode levar até 12 segundos.</p>
 
    <p id="discovery-status" role="status" class="hint"></p><ul id="discoveries" class="results"></ul>
-   </section><section id="camera-list-screen"><div class="section-title"><h3>Câmeras cadastradas</h3><button id="open-discovery" type="button" class="primary">Buscar na rede</button></div><ul id="registered" class="results"></ul><button id="add-manual" type="button">Adicionar pelo endereço IP</button>
+   </section><section id="camera-list-screen"><div class="section-title"><h3>Câmeras cadastradas</h3><button id="open-discovery" type="button" class="primary">Buscar na rede</button></div><ul id="registered" class="results"></ul><p id="registered-empty" hidden>Você ainda não cadastrou uma câmera.</p><button id="add-manual" type="button">Adicionar pelo endereço IP</button>
   </section>
   <section id="editor-screen" aria-labelledby="form-title"><h3 id="form-title">Adicionar câmera</h3>
    <form id="camera-form">
@@ -38,7 +38,30 @@
     <label class="check"><input id="confirm-credentials" type="checkbox" required>Reconheço esta câmera e autorizo o envio das credenciais ao endereço informado.</label>
     <div class="form-actions"><button type="submit" class="primary">Salvar câmera</button><button id="cancel-edit" type="button">Limpar formulário</button></div>
    </form>
-   <section id="rebind-panel" hidden aria-labelledby="rebind-title"><h3 id="rebind-title">Confirmar endereço da câmera</h3><p id="rebind-description"></p><label for="rebind-host">Novo endereço IP local</label><input id="rebind-host" inputmode="decimal" autocomplete="off"><p class="hint">O identificador ONVIF é anunciado na rede e pode ser imitado. Confira o aparelho antes de reutilizar sua senha. Uma troca manual remove o identificador antigo até uma nova vinculação pela busca.</p><label class="check"><input id="rebind-confirm" type="checkbox">Reconheço o aparelho neste endereço e autorizo reutilizar suas credenciais.</label><button id="apply-rebind" type="button">Confirmar novo endereço</button><button id="cancel-rebind" type="button">Cancelar</button></section>
+   <section id="rebind-panel" hidden aria-labelledby="rebind-title">
+    <h2 id="rebind-title">Atualizar endereço da câmera</h2><p id="rebind-description"></p>
+    <section class="rebind-section" aria-labelledby="rebind-search-title">
+     <h3 id="rebind-search-title">Buscar na sua rede</h3>
+     <label for="rebind-network">Rede deste computador</label><div class="rebind-search"><select id="rebind-network" aria-describedby="rebind-search-hint"></select><button id="rebind-discover" type="button">Buscar câmeras</button></div>
+     <p id="rebind-search-hint" class="hint">Procura câmeras ONVIF, Yoosee e vídeo RTSP/NVR, sem enviar suas senhas. Pode levar até 12 segundos.</p>
+     <p id="rebind-discovery-status" role="status"></p>
+    </section>
+    <section class="rebind-section" aria-labelledby="rebind-choices-title">
+     <h3 id="rebind-choices-title">Escolher o novo endereço</h3>
+     <div id="rebind-results" role="radiogroup" aria-labelledby="rebind-choices-title" aria-describedby="rebind-result-hint"></div>
+     <label class="rebind-choice"><input id="rebind-manual" type="radio" name="rebind-candidate" value=""><span><strong>Informar IP manualmente</strong><small>Use se você já sabe o endereço atual da câmera.</small></span></label>
+     <div id="rebind-manual-fields" hidden><label for="rebind-host">Novo endereço IP local</label><input id="rebind-host" inputmode="decimal" autocomplete="off" placeholder="Ex.: 192.168.1.20"></div>
+     <p id="rebind-result-hint" class="hint">Escolha o dispositivo que você reconhece como sua câmera. A seleção ainda não altera o cadastro.</p>
+     <details class="rebind-technical"><summary>Como o aparelho foi identificado</summary><p id="rebind-identity-hint" class="hint"></p></details>
+    </section>
+    <section id="rebind-review" class="rebind-section" hidden aria-labelledby="rebind-review-title">
+     <h3 id="rebind-review-title">Conferir a alteração</h3>
+     <dl class="rebind-summary"><div><dt>Endereço salvo</dt><dd id="rebind-old-host"></dd></div><div><dt>Novo endereço</dt><dd id="rebind-new-host"></dd></div></dl>
+     <p class="hint">O nome da câmera e a senha salva serão mantidos. O vídeo e os controles usarão o novo endereço.</p>
+     <label class="check"><input id="rebind-confirm" type="checkbox"><span id="rebind-consent-text">Reconheço o aparelho e autorizo usar a senha salva neste endereço.</span></label>
+    </section>
+    <div class="form-actions"><button id="apply-rebind" type="button" class="primary" disabled>Salvar novo endereço</button><button id="cancel-rebind" type="button">Voltar às câmeras</button></div>
+   </section>
 
   </section>
  </div>
@@ -47,5 +70,13 @@
 <section id="connection-alert" class="connection-alert" role="status" aria-live="polite" hidden aria-labelledby="connection-title"><div><h2 id="connection-title">Conectando à câmera</h2><p id="connection-detail"></p></div><div class="alert-actions"><button id="diagnose" type="button">Verificar conexão</button><button id="connection-rebind" type="button">Atualizar endereço</button></div></section>
 <main id="camera-view" hidden><section class="viewer" aria-label="Vídeo ao vivo"><div class="video"><iframe id="video" title="Transmissão ao vivo da câmera" src="about:blank" allow="autoplay; fullscreen" allowfullscreen></iframe></div><div class="toolbar"><label for="quality">Qualidade do vídeo</label><select id="quality"><option value="camera">Principal</option><option value="camera_leve">Leve</option></select><label for="playback">Reprodução</label><select id="playback"><option value="stable">Estável (~2 s de atraso)</option><option value="webrtc">WebRTC (experimental)</option><option value="fast">Original</option></select><button id="live" type="button">Ir ao vivo</button><button id="reload" type="button">Reconectar vídeo</button></div><p id="video-status" class="hint" role="status" aria-live="polite"></p><p class="hint">Se a câmera transmitir áudio, clique no ícone de volume do vídeo para ouvir. “Ir ao vivo” volta à imagem recente.</p></section>
 <aside aria-label="Controles da câmera"><section><h2>Movimentar câmera</h2><p class="hint">Cada clique envia um passo curto. Aguarde a imagem acompanhar o movimento.</p><div class="pad" role="group" aria-label="Direção do movimento"><button class="up move" data-direction="up" aria-label="Mover para cima" disabled><span aria-hidden="true">↑</span>Cima</button><button class="left move" data-direction="left" aria-label="Mover para esquerda" disabled><span aria-hidden="true">←</span>Esquerda</button><button id="stop" class="stop" disabled>Parar</button><button class="right move" data-direction="right" aria-label="Mover para direita" disabled><span aria-hidden="true">→</span>Direita</button><button class="down move" data-direction="down" aria-label="Mover para baixo" disabled><span aria-hidden="true">↓</span>Baixo</button></div><p id="status" role="status" aria-live="polite">Conectando aos controles…</p></section>
-<section class="light"><div class="section-title"><h2>Spotlight</h2><span class="unavailable">Não integrado</span></div><p class="hint">A câmera pode ter luz branca, mas este painel ainda não tem um comando local validado para controlá-la.</p></section>
-<details><summary>Informações da câmera</summary><dl><dt>Endereço</dt><dd id="camera-address">Carregando…</dd><dt>Firmware</dt><dd id="camera-firmware">Carregando…</dd><dt>Movimento</dt><dd>ONVIF, passos curtos</dd></dl></details></aside></main><footer>Os controles de luz e movimento dependem dos recursos que o firmware disponibiliza na rede local.</footer></body></html>
+<section id="talk-section"><div class="section-title"><h2>Interfone</h2><span class="unavailable">Experimental</span></div><button id="talk-toggle" type="button" disabled>Falar pela câmera</button><p id="talk-status" class="hint" role="status" aria-live="polite">O interfone desta câmera ainda não está disponível.</p><p class="hint">Use fones para evitar eco. Cada fala termina após 15 segundos; você também pode parar a qualquer momento.</p></section>
+<section class="light"><div class="section-title"><h2>Spotlight</h2><span id="spotlight-availability" class="unavailable">Indisponível</span></div><div id="spotlight-actions" hidden><button id="spotlight-refresh" type="button">Consultar estado</button> <button id="spotlight-toggle" type="button" disabled>Ligar</button></div><p id="spotlight-status" class="hint" role="status" aria-live="polite">O controle de luz desta câmera ainda não está disponível.</p></section>
+<details><summary>Informações da câmera</summary><dl><dt>Endereço</dt><dd id="camera-address">Carregando…</dd><dt>Firmware</dt><dd id="camera-firmware">Carregando…</dd><dt>Movimento</dt><dd>ONVIF, passos curtos</dd></dl></details></aside>
+<section id="sd-section" class="sd-section" hidden aria-labelledby="sd-title"><h2 id="sd-title">Gravações no cartão SD</h2>
+<p class="hint">Consulte os dias e os horários gravados. A reprodução e o download ainda não estão disponíveis neste painel.</p>
+<div class="form-actions"><label for="sd-date">Data</label><input id="sd-date" type="date"><button id="sd-dates" type="button">Consultar dias do mês</button><button id="sd-files" type="button">Listar gravações</button></div>
+<p id="sd-timezone" class="hint"></p><p id="sd-status" role="status" aria-live="polite"></p><div id="sd-days" class="form-actions" aria-label="Dias com gravações"></div>
+<div id="sd-results" hidden><div class="sd-scroll"><table><thead><tr><th>Início</th><th>Duração</th><th>Tipo</th></tr></thead><tbody id="sd-rows"></tbody></table></div>
+<div class="form-actions"><button id="sd-prev" type="button" disabled>Anterior</button><span id="sd-page"></span><button id="sd-next" type="button" disabled>Próxima</button></div></div>
+</section></main><footer>Os controles de luz e movimento dependem dos recursos que o firmware disponibiliza na rede local.</footer></body></html>
