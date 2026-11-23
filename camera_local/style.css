@@ -522,6 +522,11 @@ input:read-only { background: var(--surface); }
 .sd-media { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .sd-media video { display: block; width: 100%; max-height: 65vh; background: var(--video-bg); margin-block: 12px; }
 .sd-media progress { width: min(100%, 32rem); }
+.sd-export { margin-block: 10px; padding-top: 4px; }
+.sd-range-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px 14px; }
+.sd-range-fields > div { display: grid; min-width: 0; gap: 5px; align-content: start; font-size: .8125rem; }
+.sd-range-fields button { justify-self: start; padding-inline: 6px; }
+#sd-export-form > p:not(:empty) { margin-block: 6px; }
 
 #preferences-panel:not([hidden]), #settings-panel:not([hidden]), #sd-section:not([hidden]),
 #recordings-empty:not([hidden]), #camera-view:not([hidden]),

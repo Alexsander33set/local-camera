@@ -17,6 +17,10 @@ BASE = Path(__file__).resolve().parent
 os.umask(0o077)
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+if '--version' in sys.argv:
+    print('Câmera local ' + (BASE/'VERSION').read_text().strip())
+    raise SystemExit(0)
+
 def healthy(port, path, expected):
     try:
         with HTTP.open(f'http://127.0.0.1:{port}{path}', timeout=1) as response:

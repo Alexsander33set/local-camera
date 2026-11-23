@@ -265,8 +265,21 @@
       <label for="sd-time">Horário<input id="sd-time" type="time" step="1" required></label>
       <button id="sd-play-time" type="button" class="primary">Reproduzir horário</button>
      </div>
+     <label class="check"><input id="sd-continuous" type="checkbox" checked>Reproduzir arquivos em sequência</label>
      <p id="sd-time-status" role="status"></p>
     </section>
+    <details class="sd-export">
+     <summary>Baixar trecho por horário</summary>
+     <form id="sd-export-form">
+      <div class="sd-range-fields">
+       <div><label for="sd-export-start">Início</label><input id="sd-export-start" type="datetime-local" step="1" required><button id="sd-mark-start" class="quiet" type="button" disabled>Usar horário selecionado no início</button></div>
+       <div><label for="sd-export-end">Fim</label><input id="sd-export-end" type="datetime-local" step="1" required><button id="sd-mark-end" class="quiet" type="button" disabled>Usar horário selecionado no fim</button></div>
+      </div>
+      <p id="sd-export-hint" class="hint">Escolha até 10 minutos no fuso do navegador. O painel reúne os arquivos que cobrem o intervalo.</p>
+      <p id="sd-export-status" class="hint" role="status"></p>
+      <button id="sd-export-submit" class="primary" type="submit">Baixar trecho MP4</button>
+     </form>
+    </details>
     <section id="sd-media" class="sd-media" hidden aria-label="Gravação selecionada">
      <h3></h3><p role="status" aria-live="polite"></p><progress aria-label="Transferência da gravação"></progress>
      <video controls playsinline preload="metadata" hidden></video>

@@ -10,7 +10,9 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
       'date', 'dates', 'files', 'days', 'month', 'month-back', 'month-next', 'month-status',
       'month-progress', 'day-progress', 'timezone', 'status', 'timeline', 'day-title', 'track', 'coverage', 'marker',
       'grid', 'division', 'full-day', 'single-hour', 'hour-controls', 'hour-back', 'hour-next', 'hour-label',
-      'ticks', 'time', 'play-time', 'time-status', 'results', 'rows', 'prev', 'next', 'page'
+      'ticks', 'time', 'play-time', 'time-status', 'results', 'rows', 'prev', 'next', 'page',
+      'continuous', 'export-form', 'export-start', 'export-end', 'export-submit', 'export-status', 'export-hint',
+      'mark-start', 'mark-end'
     ].map(id => [id, find(id)]));
     const ui = this.ui;
     this.today = this.dateText(new Date());
@@ -52,6 +54,11 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
     ui.time.addEventListener('keydown', event => {
       if (event.key === 'Enter') this.playInputTime();
     });
+    for (const edge of ['start','end']) ui['mark-' + edge].addEventListener('click', () => this.markRange(edge));
+    ui['export-form'].addEventListener('submit', event => {
+      event.preventDefault();
+      this.exportRange();
+    });
     this.renderCalendar();
   }
 
@@ -82,6 +89,8 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
       this.initialMonth = true;
       this.days.clear();
       this.clearDay();
+      this.ui['export-start'].value = this.ui['export-end'].value = '';
+      this.say('export-status', '');
       this.renderCalendar();
       this.say('month-status', '');
       this.say('status', 'Escolha um dia no calendário.');
@@ -103,6 +112,12 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
     ui['full-day'].disabled = ui['single-hour'].disabled = disabled;
     ui['hour-back'].disabled = disabled || this.hourStart === null || this.viewStart <= this.start;
     ui['hour-next'].disabled = disabled || this.hourStart === null || this.viewEnd >= this.end;
+    const canExport = !!this.media?.exportRange && !!this.getCamera()?.sd_export_available;
+    ui['export-submit'].disabled = disabled || !canExport;
+    ui['mark-start'].disabled = ui['mark-end'].disabled = disabled || this.selectedTime === null;
+    ui['export-hint'].textContent = canExport
+      ? 'Escolha até 10 minutos sem lacunas no fuso do navegador.'
+      : 'A exportação por horário requer o pacote FFmpeg no computador.';
   }
 
   renderCalendar() {
@@ -248,6 +263,7 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
   clearDay() {
     this.media?.clear();
     this.entries = [];
+    this.selectedTime = null;
     this.page = null;
     this.pages = 0;
     this.ui.timeline.hidden = true;
@@ -309,7 +325,10 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
           button.type = 'button';
           button.textContent = label;
           button.disabled = !this.media || !entry.recording_id;
-          button.addEventListener('click', () => this.media?.start(entry, mode));
+          button.addEventListener('click', () => {
+            if (mode === 'play') this.startPlayback(entry, 0);
+            else this.media?.start(entry, mode);
+          });
           actions.append(button);
         }
         row.append(actions);
@@ -433,6 +452,54 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
     void this.playTime(time);
   }
 
+  markRange(edge) {
+    if (this.selectedTime === null) return;
+    const time = new Date(this.selectedTime);
+    this.ui['export-' + edge].value = `${this.dateText(time)}T${time.toLocaleTimeString('pt-BR', {hour12:false})}`;
+    this.say('export-status', '');
+  }
+
+  exportRange() {
+    if (this.ui['export-submit'].disabled) return;
+    const start = new Date(this.ui['export-start'].value).getTime();
+    const end = new Date(this.ui['export-end'].value).getTime();
+    if (!(end > start)) return this.say('export-status', 'Escolha um fim posterior ao início.', true);
+    if (end - start > 600000) return this.say('export-status', 'Escolha um trecho de até 10 minutos.', true);
+    this.say('export-status', '');
+    void this.media.exportRange(start, end);
+  }
+
+  startPlayback(entry, offset) {
+    if (!this.media) return;
+    const following = this.ui.continuous.checked
+      ? (previous, id) => this.findFollowing(previous, id)
+      : undefined;
+    void this.media.start(entry, 'play', offset, following);
+  }
+
+  async findFollowing(previous, id) {
+    const start = previous.end_ms;
+    const matches = entry => entry.start_ms > previous.start_ms && entry.end_ms > start;
+    const indexed = this.entries.find(matches);
+    if (indexed && indexed.start_ms > start + 250) {
+      const clock = new Date(indexed.start_ms).toLocaleTimeString('pt-BR');
+      return {reason:`Fim do trecho contínuo. A próxima gravação começa às ${clock}.`};
+    }
+    // Refresh the selection token and also cover transitions past midnight.
+    const result = await this.request({
+      id, kind:'files', page:0,
+      start_ms:indexed?.start_ms ?? Math.max(previous.start_ms + 1, start - 60000),
+      end_ms:indexed ? indexed.start_ms + 999 : start + 250
+    });
+    if (result.id !== id || !Array.isArray(result.entries)) throw new Error('Resposta do cartão SD inválida.');
+    const entry = result.entries
+      .filter(item => matches(item) && item.start_ms <= start + 250 && item.recording_id)
+      .sort((a,b) => a.start_ms - b.start_ms)[0];
+    return entry
+      ? {entry, offset:Math.max(0, start - entry.start_ms) / 1000}
+      : {reason:'Fim do trecho contínuo. Escolha outro horário na linha do tempo.'};
+  }
+
   playTime(time) {
     if (!this.available || !this.media) return;
     const {ui} = this;
@@ -445,6 +512,7 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
     } else this.renderMarker();
     const entry = this.entries.findLast(item => item.start_ms <= time && time < item.end_ms);
     if (!entry) {
+      this.renderControls();
       this.say('time-status', `Nenhuma gravação cobre ${clock}.`, true);
       return;
     }
@@ -457,7 +525,7 @@ globalThis.CameraSdBrowser = class CameraSdBrowser {
         const file = files.entries.find(item => item.start_ms === entry.start_ms && item.type === entry.type && item.recording_id);
         if (!file) throw new Error('A gravação não está mais disponível. Consulte o dia novamente.');
         this.say('time-status', `Horário selecionado: ${clock}.`);
-        void this.media.start(file, 'play', (time - entry.start_ms) / 1000);
+        this.startPlayback(file, (time - entry.start_ms) / 1000);
       } catch (error) {
         if (current()) this.say('time-status', error.message, true);
       }

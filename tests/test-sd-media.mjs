@@ -53,6 +53,36 @@ test('download mode starts a save and retains an explicit fallback link', async 
   } finally {t.dom.window.close();}
 });
 
+test('continuous playback prefetches one file, advances at the end, and reports a gap', async () => {
+  const next = {recording_id:'c'.repeat(32),start_ms:60000};
+  const t = setup(body => body.action === 'start' ? {...ready,filename:body.recording_id === next.recording_id ? 'next.mp4' : 'first.mp4'} : {ok:true});
+  try {
+    const video = t.root.querySelector('video');
+    const following = async previous => previous === entry ? {entry:next,offset:0} : {reason:'Fim do trecho contínuo.'};
+    await t.media.start(entry,'play',0,following);
+    video.dispatchEvent(new t.w.Event('playing'));
+    await tick();
+    assert.equal(t.calls.filter(call=>call.action==='start').length,2);
+    assert.equal(t.root.querySelector('a').download,'first.mp4');
+    video.dispatchEvent(new t.w.Event('ended'));
+    assert.equal(t.root.querySelector('a').download,'next.mp4');
+    video.dispatchEvent(new t.w.Event('playing'));
+    await tick();
+    video.dispatchEvent(new t.w.Event('ended'));
+    assert.equal(t.root.querySelector('[role="status"]').textContent,'Fim do trecho contínuo.');
+  } finally {t.dom.window.close();}
+});
+
+test('range export sends both timestamps and saves the completed MP4', async () => {
+  const t = setup(body => body.action === 'export' ? {...ready,filename:'trecho-fixture.mp4'} : {ok:true});
+  try {
+    await t.media.exportRange(1000,65000);
+    assert.deepEqual(JSON.parse(JSON.stringify(t.calls[0])), {action:'export',id:'camera',start_ms:1000,end_ms:65000});
+    assert.deepEqual(t.downloads,['trecho-fixture.mp4']);
+    assert.equal(t.root.querySelector('video').hidden,true);
+  } finally {t.dom.window.close();}
+});
+
 test('timeline playback seeks after metadata and starts at the requested offset', async () => {
   const t = setup();
   try {

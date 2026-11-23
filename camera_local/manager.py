@@ -15,6 +15,7 @@ from yoosee_sd import list_calendar, list_page, list_timeline
 from yoosee_talk import TalkService
 from yoosee_audio import available as audio_available
 from recordings import Recordings
+from sd_export import export_tools
 from settings import read, write, DEFAULTS
 from stream_config import write_go2rtc
 
@@ -74,9 +75,11 @@ class Manager:
         with self.lock:
             config = public(self.config)
             pairings = load_pairings(self.path.parent/'yoosee-pairings.json')
+            export_available = export_tools() is not None
             for camera in config['cameras']:
                 camera['spotlight_paired'] = camera.get('yoosee_id', '') in pairings
                 camera['yoosee_paired'] = camera['spotlight_paired']
+                camera['sd_export_available'] = camera['yoosee_paired'] and export_available
                 camera['talk_available'] = camera['yoosee_paired'] and audio_available()
             config.update(revision=self.revision, networks=discovery.interfaces(),
                           discovered=list(self.results.values()) if time.monotonic() - self.scan_time <= 120 else [],
@@ -134,13 +137,16 @@ class Manager:
             self.light_lock.release()
 
     def sd_media(self, body):
-        if body.get('action') != 'start':
+        action = body.get('action')
+        if action not in ('start', 'export'):
             return self.recordings.action(body)
         with self.lock:
             camera = copy.deepcopy(self.camera(body.get('id')))
             profile = load_pairings(self.path.parent/'yoosee-pairings.json').get(camera.get('yoosee_id', ''))
             if profile is None:
                 raise ValueError('A câmera ainda não tem vínculo Yoosee local.')
+            if action == 'export':
+                return self.recordings.start_export(camera, profile, body.get('start_ms'), body.get('end_ms'), self.light_lock)
             return self.recordings.start(camera, profile, body.get('recording_id'))
 
     def talk(self, body):

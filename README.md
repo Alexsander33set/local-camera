@@ -48,14 +48,14 @@ Em Debian 12+, Ubuntu 22.04+ e Zorin 17/18, obtenha o código pelo Git (ou baixe
 # Apenas se ainda não tiver Git; dispensável ao usar o ZIP:
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
-git clone git@github.com:Alexsander33set/camera-local.git
+git clone git@github.com:Alexsander33set/local-camera.git camera-local
 cd camera-local
 sh install.sh --install-deps
 ```
 
-O clone por SSH pressupõe uma chave autorizada no GitHub. Também é possível usar `gh repo clone Alexsander33set/camera-local` com o GitHub CLI autenticado.
+O clone por SSH pressupõe uma chave autorizada no GitHub. Também é possível usar `gh repo clone Alexsander33set/local-camera camera-local` com o GitHub CLI autenticado.
 
-`--install-deps` instala **Python 3 e certificados CA** pelo gerenciador do sistema; usa `sudo` somente nessa etapa, se necessário. Execute o instalador com seu usuário normal, sem `sudo sh install.sh`: o aplicativo e seus atalhos pertencem ao usuário que executa a instalação. A opção deve vir antes das demais opções.
+`--install-deps` instala **Python 3, certificados CA e FFmpeg** pelo gerenciador do sistema. O FFmpeg é usado na exportação por horário. O instalador usa `sudo` somente nessa etapa, se necessário. Execute o instalador com seu usuário normal, sem `sudo sh install.sh`: o aplicativo e seus atalhos pertencem ao usuário que executa a instalação. A opção deve vir antes das demais opções.
 
 Se os pré-requisitos já estiverem disponíveis:
 
@@ -63,11 +63,11 @@ Se os pré-requisitos já estiverem disponíveis:
 sh install.sh
 ```
 
-Em outras distribuições Linux, instale Python ≥ 3.10 com SSL e certificados CA pelo gerenciador da distribuição, depois execute `sh install.sh`. A instalação automática de pacotes está limitada a sistemas com APT; outras distribuições ainda não foram testadas.
+Em outras distribuições Linux, instale Python ≥ 3.10 com SSL, certificados CA e, para exportar trechos, FFmpeg. Depois execute `sh install.sh`. A instalação automática de pacotes está limitada a sistemas com APT. Outras distribuições ainda não foram testadas.
 
 É necessário um navegador gráfico com H.264/MSE. Use o navegador já instalado em seu desktop; o instalador não escolhe nem instala um navegador. Em máquinas sem ambiente gráfico, `abrir-camera --serve-only` inicia os serviços, mas a visualização continua exigindo um navegador **no próprio computador**.
 
-Para instalar e usar, não é necessário instalar Node.js, npm, pip, ambiente virtual ou FFmpeg. HTML, CSS e JavaScript são arquivos prontos para o navegador, sem etapa de compilação. O vídeo usa o go2rtc, obtido pelo instalador. O interfone opcional também precisa da biblioteca `libopencore-amrnb0` do sistema; quando ausente, o botão fica indisponível. Ela já estava instalada no computador usado na validação.
+HTML, CSS e JavaScript são arquivos prontos para o navegador. Node.js e npm são usados nos testes. O vídeo usa o go2rtc, obtido pelo instalador. A exportação por horário usa `ffmpeg` e `ffprobe` do sistema, ou os dois executáveis em `media-tools` no diretório da instalação. O interfone requer a biblioteca `libopencore-amrnb0`.
 
 Na primeira instalação, o instalador prepara um **cadastro vazio**. Abra **Câmera local** pelo menu para cadastrar seus aparelhos pelo navegador. Não é mais necessário digitar IP ou senha no terminal. Para manter o assistente antigo, use `sh install.sh --terminal-setup`.
 
@@ -200,7 +200,9 @@ python3 install.py --no-desktop
 python3 install.py --go2rtc /caminho/do/binario-oficial
 ```
 
-Para instalar sem internet, transfira o checkout/ZIP e o binário oficial correspondente à arquitetura para a máquina de destino, com os pré-requisitos já instalados, e use `--go2rtc`. O binário local também precisa corresponder ao checksum fixado em `install.py`. Atualizações reutilizam o binário já instalado quando seu checksum corresponde à versão exigida. Uma instalação existente mantém suas configurações privadas. As portas podem ser alteradas no JSON se houver conflito.
+Os [pacotes de release](https://github.com/Alexsander33set/local-camera/releases) incluem o go2rtc para Linux AMD64 ou ARM64. Confira o `.sha256`, extraia o arquivo e execute `sh install.sh` dentro da pasta. Com as dependências já instaladas, esse caminho funciona offline.
+
+Também é possível transferir o checkout ou ZIP e o binário oficial correspondente à arquitetura, usando `--go2rtc`. O instalador verifica o SHA-256 do go2rtc nos dois caminhos e reutiliza um binário já instalado quando ele corresponde ao hash fixado. A atualização mantém o cadastro privado. Use `sh install.sh --version` na distribuição ou `abrir-camera --version` na instalação para conferir a versão do painel.
 
 ## Atualizar e parar
 
@@ -264,7 +266,9 @@ npm ci --ignore-scripts
 npm test
 ```
 
-Para executar os testes do reprodutor e da interface, instale Node.js 22 e use `npm ci --ignore-scripts`. `jsdom` é uma dependência exclusiva dos testes de interface, com versão e dependências transitivas fixadas em `package-lock.json`; nada disso é copiado para a instalação. O CI testa Python 3.10 e 3.12 e instala o aplicativo com o binário real em containers Ubuntu 22.04 e Debian 12, inicialmente sem Python. O teste cobre pré-requisitos, menu/autostart gerados, início sem duplicação, atualização offline durante execução e parada. Não valida renderização de vídeo nem login em um desktop gráfico.
+Para executar os testes do reprodutor e da interface, instale Node.js 22 e use `npm ci --ignore-scripts`. O CI testa Python 3.10 e 3.12 com FFmpeg e executa o instalador em Ubuntu 22.04 e Debian 12 mínimos. As verificações cobrem dependências, menu e autostart, inicialização, atualização offline e parada. A execução em contêiner usa câmeras fictícias.
+
+O CI também gera arquivos `.tar.gz` e `.sha256` para AMD64 e ARM64 e testa os dois pacotes no Debian 12. Quando um pull request é mesclado na `main` com um aumento em [VERSION](VERSION), o workflow publica os pacotes em uma release `vX.Y.Z` após as verificações passarem. A versão do painel é independente da versão do go2rtc.
 
 Para repetir o teste de instalação isolada, se tiver Docker instalado:
 
@@ -309,6 +313,10 @@ O controle aparece apenas em câmeras com vínculo local. Nesta fase, a prepara�
 Abra **Gravações** e selecione uma câmera com vínculo Yoosee local. O calendário verifica os arquivos por dia no fuso do navegador, incluindo gravações que passam da meia-noite. Selecione um dia para ver os trechos gravados na linha do tempo, ou informe a data em **Ir para uma data** e use **Ver dia**.
 
 Use **Dia inteiro** para ver a cobertura do dia ou **Uma hora** para ver as divisões entre arquivos e selecionar um instante com mais precisão. Clique em um trecho ou informe horas, minutos e segundos em **Horário** e use **Reproduzir horário**. O painel baixa o MP4 que cobre aquele ponto, posiciona o reprodutor e inicia a reprodução. Em uma lacuna, a indicação é de ausência de gravação para o horário.
+
+Com **Reproduzir arquivos em sequência** marcado, o painel prepara o próximo MP4 enquanto o atual toca e avança automaticamente. A reprodução para se houver uma lacuna de mais de 250 ms. Desmarque a opção antes de abrir um arquivo para reproduzi-lo sozinho.
+
+Em **Baixar trecho por horário**, escolha o início e o fim ou copie para cada campo o horário selecionado na linha do tempo. O servidor reúne os arquivos do intervalo, recorta os limites e gera um MP4 H.264 com áudio AAC quando presente. A exportação exige `ffmpeg` e `ffprobe`. Aceita até **10 minutos, 24 arquivos de origem e 64 MiB no resultado**. Lacunas maiores que 250 ms exigem escolher outro intervalo.
 
 **Arquivos do dia** mostra até 50 registros por página, com horário, duração e tipo. **Contínua** é o nome exibido para o tipo `allday` informado pela câmera. A listagem atual não traz marcações independentes de detecção de movimento. **Reproduzir** abre o arquivo desde o início. **Baixar MP4** inicia o salvamento do original. Se o navegador bloquear o início automático, use **Salvar MP4**. A gravação testada contém H.264 e AAC. Outros codecs podem exigir um reprodutor externo.
 

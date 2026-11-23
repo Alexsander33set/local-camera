@@ -11,6 +11,7 @@
   "yoosee_sd.py",
   "yoosee_recording.py",
   "recordings.py",
+  "sd_export.py",
   "sd-media.js",
   "sd-browser.js",
   "yoosee_mtp_protocol.py",

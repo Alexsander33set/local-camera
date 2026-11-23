@@ -16,6 +16,12 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
+      - name: Ensure the SD export tests run with FFmpeg
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - run: python3 -m unittest discover -s tests -v
       - run: npm ci --ignore-scripts
       - run: npm test
@@ -31,3 +37,108 @@ jobs:
         env:
           TEST_IMAGE: ${{ matrix.image }}
         run: docker run --rm -v "$PWD:/src:ro" "$TEST_IMAGE" sh /src/tests/clean-install.sh
+  build-installers:
+    name: Installer (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a versioned installer with the pinned go2rtc binary
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 tools/build_installer.py --arch "$ARCH" --output dist
+      - name: Verify and install the packaged release on minimal Linux
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(cat VERSION)
+          docker run --rm -v "$PWD:/src:ro" debian:12-slim \
+            sh /src/tests/clean-install.sh "/src/dist/camera-local-v${version}-linux-${ARCH}.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, clean-install, build-installers]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    concurrency:
+      group: camera-local-release-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a merged PR and an increased application version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(python3 -c 'from install import read_app_version; print(read_app_version())')
+          if [[ "$BEFORE" =~ ^0+$ ]]; then
+            exit 0
+          fi
+          git cat-file -e "$BEFORE^{commit}"
+          previous=$(git show "$BEFORE:VERSION" 2>/dev/null || true)
+          if [[ "$previous" == "$version" ]]; then
+            echo "Application version is unchanged."
+            exit 0
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -r --arg sha "$GITHUB_SHA" '[.[] | select(.base.ref == "main" and .merged_at != null and .merge_commit_sha == $sha)][0].number // empty')
+          if [[ -z "$pr" ]]; then
+            echo "The main update is not a merged PR."
+            exit 0
+          fi
+          if [[ -n "$previous" ]]; then
+            python3 -c 'import sys; old, new = (tuple(map(int, v.split("."))) for v in sys.argv[1:]); sys.exit(0 if new > old else "VERSION must increase.")' "$previous" "$version"
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.version.outputs.tag != ''
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: dist
+      - name: Publish checksummed installers
+        if: steps.version.outputs.tag != ''
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          for arch in amd64 arm64; do
+            sha256sum --strict --check "camera-local-$TAG-linux-$arch.tar.gz.sha256"
+          done
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+            [[ "$current" == "$GITHUB_SHA" ]]
+            echo "Release already exists for this commit."
+            exit 0
+          fi
+          if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          fi
+          gh release create "$TAG" "camera-local-$TAG-linux-amd64.tar.gz" \
+            "camera-local-$TAG-linux-amd64.tar.gz.sha256" "camera-local-$TAG-linux-arm64.tar.gz" \
+            "camera-local-$TAG-linux-arm64.tar.gz.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Câmera local $TAG" --generate-notes
