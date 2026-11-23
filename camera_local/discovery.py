@@ -1,6 +1,8 @@
-"""Bounded, credential-free WS-Discovery on one explicitly selected LAN interface."""
+"""Bounded, credential-free ONVIF, Yoosee and RTSP discovery on a selected LAN."""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import ipaddress
+import re
 import select
 import socket
 import struct
@@ -9,6 +11,7 @@ import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
 from catalog import identity
+import yoosee_discovery
 
 D = 'http://schemas.xmlsoap.org/ws/2005/04/discovery'
 A = 'http://schemas.xmlsoap.org/ws/2004/08/addressing'
@@ -23,7 +26,7 @@ def interfaces():
             try:
                 request = struct.pack('256s', name.encode()[:15])
                 flags = struct.unpack('H', fcntl.ioctl(sock, 0x8913, request)[16:18])[0]
-                if not flags & 1 or not flags & 0x1000 or flags & 8:  # up, multicast, not loopback
+                if not flags & 1 or not flags & 0x40 or not flags & 0x1000 or flags & 8:  # up, running, multicast, not loopback
                     continue
                 address = socket.inet_ntoa(fcntl.ioctl(sock, 0x8915, request)[20:24])
                 mask = socket.inet_ntoa(fcntl.ioctl(sock, 0x891b, request)[20:24])
@@ -59,7 +62,7 @@ def parse(data, sender, network, message_id):
                 port = url.port or 80
                 if not 1 <= port <= 65535:
                     continue
-                result.append({'host': sender, 'onvif_port': port, 'identity': epr,
+                result.append({'host': sender, 'onvif_port': port, 'identity': epr, 'source': 'onvif',
                                'device_path': url.path})
                 break
         return result
@@ -67,10 +70,92 @@ def parse(data, sender, network, message_id):
         return []
 
 
-def discover(interface_name, timeout=4):
+def rtsp_network(selected):
+    network = ipaddress.ip_network(selected['network'])
+    # Never sweep a /16 or a VPN's entire private address space.
+    return network if network.num_addresses <= 256 else ipaddress.ip_network(selected['address'] + '/24', strict=False)
+
+
+def probe_rtsp(host, address, ports, deadline):
+    """Recognize the RTSP protocol, not just an open port; never authenticate."""
+    for port in ports:
+        if time.monotonic() >= deadline:
+            break
+        try:
+            with socket.create_connection((host, port), timeout=.4, source_address=(address, 0)) as sock:
+                sock.settimeout(.4)
+                sock.sendall(b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: camera-local-discovery\r\n\r\n')
+                data = b''
+                while len(data) < 4096 and b'\r\n\r\n' not in data and time.monotonic() < deadline:
+                    chunk = sock.recv(4096 - len(data))
+                    if not chunk:
+                        break
+                    data += chunk
+                if re.match(rb'RTSP/1\.[01] [1-5][0-9]{2}(?: |\r)', data):
+                    return {'host': host, 'rtsp_port': port, 'identity': '', 'source': 'rtsp'}
+        except OSError:
+            continue
+    return None
+
+
+def discover_rtsp(selected, ports=(554,)):
+    network = rtsp_network(selected)
+    if not any(network.subnet_of(n) for n in PRIVATE):
+        return []
+    # At most 254 destinations, two ports, 32 workers and seven seconds.
+    ports = tuple(dict.fromkeys(ports))[:2]
+    if not ports or any(type(p) is not int or not 1 <= p <= 65535 for p in ports):
+        raise ValueError('Portas de busca inválidas.')
+    deadline = time.monotonic() + 7
+    hosts = [str(ip) for ip in network.hosts() if str(ip) != selected['address']][:254]
+    with ThreadPoolExecutor(max_workers=32) as pool:
+        results = pool.map(lambda host: probe_rtsp(host, selected['address'], ports, deadline), hosts)
+        return [result for result in results if result][:32]
+
+
+def merge_results(results):
+    """Merge protocol evidence by host without hiding conflicting identities."""
+    by_host = {}
+    for item in results:
+        old = by_host.get(item['host'])
+        if old is None:
+            by_host[item['host']] = dict(item)
+            continue
+        for key in ('identity', 'yoosee_id'):
+            if old.get(key) and item.get(key) and old[key] != item[key]:
+                old['identity_conflict'] = True
+            elif item.get(key):
+                old[key] = item[key]
+        for key in ('onvif_port', 'rtsp_port', 'device_path'):
+            if key in item:
+                old[key] = item[key]
+        if item.get('duplicate_identity') or item.get('identity_conflict'):
+            old['identity_conflict'] = True
+        if old.get('yoosee_id') and old.get('source') == 'rtsp':
+            old['source'] = 'yoosee'
+    return sorted(by_host.values(), key=lambda d: ipaddress.ip_address(d['host']))[:32]
+
+
+def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,)):
     selected = next((i for i in interfaces() if i['name'] == interface_name), None)
     if selected is None:
         raise ValueError('Rede indisponível. Escolha uma interface local ativa.')
+    # Both discovery protocols are credential-free and bounded; isolate failures.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        onvif = pool.submit(_discover_onvif, selected, timeout)
+        yoosee = pool.submit(yoosee_discovery.discover, selected, min(max(timeout, 1), 5))
+        results = []
+        for future in (onvif, yoosee):
+            try:
+                results.extend(future.result())
+            except (OSError, ValueError):
+                continue
+    if include_rtsp:
+        results.extend(discover_rtsp(selected, rtsp_ports))
+    return merge_results(results)
+
+
+def _discover_onvif(selected, timeout):
     message_id = 'urn:uuid:' + str(uuid.uuid4())
     payload = (f'<s:Envelope xmlns:s="{S}" xmlns:a="{A}" xmlns:d="{D}" '
                'xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'

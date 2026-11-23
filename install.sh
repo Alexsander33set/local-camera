@@ -18,14 +18,14 @@ if [ "${1-}" = --install-deps ]; then
     fi
     if [ "$(id -u)" = 0 ]; then
         apt-get update
-        apt-get install -y --no-install-recommends python3 ca-certificates
+        apt-get install -y --no-install-recommends python3 ca-certificates ffmpeg
     else
         if ! command -v sudo >/dev/null 2>&1; then
-            echo 'Peça ao administrador para instalar python3 e ca-certificates.' >&2
+            echo 'Peça ao administrador para instalar python3, ca-certificates e ffmpeg.' >&2
             exit 1
         fi
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends python3 ca-certificates
+        sudo apt-get install -y --no-install-recommends python3 ca-certificates ffmpeg
     fi
 fi
 if ! command -v python3 >/dev/null 2>&1; then

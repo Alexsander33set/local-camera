@@ -49,6 +49,8 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual((target/'settings.json').stat().st_mode&0o777,0o600)
             self.assertEqual(target.stat().st_mode&0o777,0o700)
             self.assertIn('http://127.0.0.1:1984',(target/'app.js').read_text())
+            self.assertNotIn('__ASSET_VERSION__',(target/'web/player.html').read_text())
+            self.assertNotIn('__ASSET_VERSION__',(target/'web/player.js').read_text())
             for f in (target/'web').rglob('*'):
                 if f.is_file():self.assertNotIn(config()['password'],f.read_text())
             self.assertFalse((target/'web/settings.json').exists())

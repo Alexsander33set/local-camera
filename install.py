@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'camera_local'))
 from settings import DEFAULTS, read, validate, write
 
-VERSION = 'v1.9.14'
+GO2RTC_VERSION = 'v1.9.14'
 ASSETS = {
     'x86_64': ('go2rtc_linux_amd64', '32d616af226bd731678ffde328b94cfb94e30339bfefc469cfb76323144615a6'),
     'aarch64': ('go2rtc_linux_arm64', '359fabade8a7a51e81a55fe6df6b0ef81764a5e1d63179577534eaaa71904b50'),
@@ -29,6 +30,28 @@ ASSETS = {
 
 from stream_config import build_go2rtc
 from catalog import normalize, empty
+
+
+def read_app_version():
+    version = (ROOT/'VERSION').read_text().strip()
+    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+        raise ValueError('VERSION precisa conter uma versão no formato X.Y.Z.')
+    return version
+
+
+def go2rtc_binary(machine, local=None):
+    if machine not in ASSETS:
+        raise ValueError('Supported Linux architectures: x86_64 and aarch64.')
+    name, expected = ASSETS[machine]
+    if local is not None:
+        data = Path(local).read_bytes()
+    else:
+        print(f'Baixando go2rtc {GO2RTC_VERSION} da distribuição oficial…', file=sys.stderr)
+        with urllib.request.urlopen(f'https://github.com/AlexxIT/go2rtc/releases/download/{GO2RTC_VERSION}/{name}', timeout=60) as response:
+            data = response.read()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError('go2rtc SHA-256 mismatch; installation aborted.')
+    return data
 
 
 def install(config, destination, binary=None, desktop=True, autostart=None):
@@ -55,22 +78,21 @@ def install(config, destination, binary=None, desktop=True, autostart=None):
     machine = platform.machine()
     if machine not in ASSETS:
         raise ValueError('Supported Linux architectures: x86_64 and aarch64.')
-    name, expected = ASSETS[machine]
-    if binary:
-        data = Path(binary).read_bytes()
-    elif (destination / 'go2rtc').exists() and hashlib.sha256((destination/'go2rtc').read_bytes()).hexdigest() == expected:
-        data = (destination/'go2rtc').read_bytes()
-    else:
-        print(f'Baixando go2rtc {VERSION} da distribuição oficial…')
-        with urllib.request.urlopen(f'https://github.com/AlexxIT/go2rtc/releases/download/{VERSION}/{name}', timeout=60) as response:
-            data = response.read()
-    if hashlib.sha256(data).hexdigest() != expected:
-        raise ValueError('go2rtc SHA-256 mismatch; installation aborted.')
+    cached = destination/'go2rtc'
+    bundled = ROOT/'go2rtc'
+    if binary is None:
+        if cached.is_file() and hashlib.sha256(cached.read_bytes()).hexdigest() == ASSETS[machine][1]:
+            binary = cached
+        elif bundled.is_file():
+            binary = bundled
+    data = go2rtc_binary(machine, binary)
+    version = read_app_version()
     # Build the entire payload before stopping the existing installation.
     destination.parent.mkdir(parents=True, exist_ok=True)
     origins = {'__VIDEO_ORIGIN__': f'http://127.0.0.1:{config["video_port"]}',
                '__PANEL_ORIGIN__': f'http://127.0.0.1:{config["panel_port"]}'}
     manifest = json.loads((ROOT/'runtime-files.json').read_text())
+    origins['__ASSET_VERSION__'] = hashlib.sha256(b''.join((ROOT/'camera_local'/name).read_bytes() for name in manifest)).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix='.camera-local-stage-', dir=destination.parent) as tmp:
         stage = Path(tmp)
         for relative in manifest:
@@ -85,6 +107,7 @@ def install(config, destination, binary=None, desktop=True, autostart=None):
                 text = '#!' + sys.executable + '\n' + text.split('\n', 1)[1]
             target.write_text(text)
         write(stage/'settings.json', config)
+        (stage/'VERSION').write_text(version + '\n')
         write_private(stage/'go2rtc.yaml', build_go2rtc(config, destination))
         (stage/'go2rtc').write_bytes(data)
         (stage/'go2rtc').chmod(0o755)
@@ -134,15 +157,17 @@ def desktop_entry(destination, background=False):
     executable = ''.join('\\' + c if c in '\\"`$' else c for c in executable)
     executable = executable.replace('\\', '\\\\').replace('%', '%%')
     command = '"' + executable + '"' + (' --serve-only' if background else '')
+    icon = str(destination/'marca.svg').replace('\\', '\\\\')
     return ('[Desktop Entry]\nType=Application\nName=Câmera local\n'
             'Comment=Vídeo e controles locais da câmera\nExec=' + command +
-            '\nIcon=camera-video\nTerminal=false\nCategories=AudioVideo;Video;\n')
+            '\nIcon=' + icon + '\nTerminal=false\nCategories=AudioVideo;Video;\n')
 
 
 def main():
     if sys.platform != 'linux':
         raise SystemExit('Este instalador oferece suporte inicial a Linux. Windows/macOS ainda não são suportados.')
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', action='version', version=f'Câmera local {read_app_version()}')
     parser.add_argument('--config', type=Path, help='Existing private JSON configuration (outside the checkout)')
     parser.add_argument('--install-dir', type=Path, default=Path(os.environ.get('XDG_DATA_HOME', Path.home()/'.local/share'))/'camera-local')
     parser.add_argument('--go2rtc', type=Path, help='Use a local binary; the pinned SHA-256 is still verified')

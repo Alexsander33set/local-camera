@@ -2,7 +2,7 @@
   "name": "camera-local-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/test-player.mjs && node --test tests/test-ui.mjs tests/test-stream-ui.mjs"
+    "test": "node tests/test-player.mjs && node --test tests/test-ui.mjs tests/test-stream-ui.mjs tests/test-talk.mjs tests/test-sd-media.mjs"
   },
   "engines": {
     "node": ">=22"

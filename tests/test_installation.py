@@ -48,7 +48,11 @@ class InstallationTests(unittest.TestCase):
         self.install(autostart=True)
         startup = self.base/'config/autostart/camera-local.desktop'
         self.assertIn('--serve-only', startup.read_text())
-        self.assertTrue((self.base/'data/applications/camera-local.desktop').exists())
+        desktop = self.base/'data/applications/camera-local.desktop'
+        icon = self.target/'marca.svg'
+        self.assertIn(f'Icon={icon}\n', desktop.read_text())
+        self.assertEqual(icon.read_text(), (ROOT/'camera_local/marca.svg').read_text())
+        self.assertEqual((self.target/'VERSION').read_text(), (ROOT/'VERSION').read_text())
         self.install()
         self.assertTrue(startup.exists())
         self.assertEqual(json.loads((self.target/'settings.json').read_text()), normalize(config()))

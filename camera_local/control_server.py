@@ -3,6 +3,7 @@
 import os
 import collections
 import json
+import hashlib
 import secrets
 import threading
 import time
@@ -11,9 +12,12 @@ from pathlib import Path
 
 from manager import Manager
 from diagnostics import check as diagnose
+from session_logs import SessionLogs, metrics, EVENTS
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get('CAMERA_LOCAL_CONFIG', BASE/'settings.json'))
-MANAGER = Manager(CONFIG_PATH)
+BUILD = hashlib.sha256(b''.join((BASE/name).read_bytes() for name in ('app.js','manager.py','web/player.js','web/video-rtc-stable.js'))).hexdigest()[:16]
+LOGS = SessionLogs(CONFIG_PATH.parent/'logs', build=BUILD)
+MANAGER = Manager(CONFIG_PATH, observer=lambda event, data: LOGS.service('controls', event, data))
 PORT = MANAGER.config['panel_port']
 VIDEO_ORIGIN = f"http://127.0.0.1:{MANAGER.config['video_port']}"
 TOKEN = secrets.token_urlsafe(32)
@@ -41,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", f"default-src 'self'; script-src 'self'; style-src 'self'; frame-src {VIDEO_ORIGIN}; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", f"default-src 'self'; script-src 'self'; style-src 'self'; frame-src {VIDEO_ORIGIN}; connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -59,7 +63,41 @@ class Handler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(self.headers.get("X-Camera-Token", ""), TOKEN):
                 return self.respond(403, {"error": "Atualize a página para continuar."})
             return self.respond(200, MANAGER.view())
-        assets = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
+        if self.path == '/api/logs/export':
+            if not secrets.compare_digest(self.headers.get('X-Camera-Token', ''), TOKEN):
+                return self.respond(403, {'error': 'Atualize a página para continuar.'})
+            try:
+                return self.respond(200, LOGS.export(), 'application/zip')
+            except OSError:
+                return self.respond(503, {'error': 'Não foi possível ler os registros locais.'})
+        if self.path.startswith('/api/sd-file/'):
+            if not secrets.compare_digest(self.headers.get('X-Camera-Token', ''), TOKEN):
+                return self.respond(403, {'error': 'Atualize a página para continuar.'})
+            try:
+                stream, size, filename = MANAGER.recordings.open_file(self.path.removeprefix('/api/sd-file/'))
+            except (OSError, ValueError):
+                return self.respond(404, {'error': 'Gravação indisponível.'})
+            with stream:
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/mp4')
+                self.send_header('Content-Length', str(size))
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
+                self.end_headers()
+                try:
+                    while chunk := stream.read(65536):
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    pass
+            return
+        assets = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
+                  "/marca.svg": ("marca.svg", "image/svg+xml")}
+        assets.update({"/sd-media.js": ("sd-media.js", "text/javascript; charset=utf-8"),
+                       "/sd-browser.js": ("sd-browser.js", "text/javascript; charset=utf-8"), "/talk.js": ("talk.js", "text/javascript; charset=utf-8"),
+                       "/audio-capture.js": ("audio-capture.js", "text/javascript; charset=utf-8")})
         if self.path not in assets:
             return self.respond(404, {"error": "Não encontrado."})
         filename, mime = assets[self.path]
@@ -76,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, {"error": "Origem não permitida."})
         if not secrets.compare_digest(self.headers.get("X-Camera-Token", ""), TOKEN):
             return self.respond(403, {"error": "Atualize a página para continuar."})
-        if self.path not in ("/api/move", "/api/stop", "/api/playback", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences", "/api/diagnose"):
+        if self.path not in ("/api/move", "/api/stop", "/api/spotlight", "/api/sd-list", "/api/sd-media", "/api/talk", "/api/playback", "/api/session", "/api/events", "/api/discover", "/api/save", "/api/remove", "/api/rebind", "/api/preferences", "/api/diagnose"):
             return self.respond(404, {"error": "Não encontrado."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -87,10 +125,40 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise ValueError("Requisição inválida.")
+            if self.path == '/api/session':
+                try:
+                    agent = self.headers.get('User-Agent', '')
+                    browser = 'firefox' if 'Firefox/' in agent else 'chromium' if 'Chrome/' in agent or 'Chromium/' in agent else 'safari' if 'Safari/' in agent else 'other'
+                    return self.respond(200, {'ok': True, 'session_id': LOGS.start(browser)})
+                except OSError:
+                    return self.respond(200, {'ok': True, 'session_id': None, 'logging_available': False})
             if self.path == "/api/playback":
-                allowed = {"mode", "time", "ready", "paused", "rate", "ranges", "decoded", "dropped", "ws", "pc", "framesDecoded", "framesDropped", "freezeCount", "packetsLost", "jitter", "bytesReceived", "signal", "ice", "error", "codecs"}
-                PLAYBACK.append({"received": time.time(), **{k:v for k,v in body.items() if k in allowed}})
-                return self.respond(200, {"ok": True})
+                cleaned = metrics(body)
+                camera_id = body.get('camera_id')
+                camera_id = camera_id if isinstance(camera_id, str) and camera_id in MANAGER.controllers else ''
+                PLAYBACK.append({'received': time.time(), **cleaned})
+                MANAGER.note_playback(camera_id, cleaned)
+                try:
+                    saved = LOGS.record(body.get('session_id'), 'sample', camera_id, body.get('attempt_id'), cleaned, sample=True)
+                except OSError:
+                    saved = True  # Disk failures must not interrupt playback or cause retry storms.
+                return self.respond(200, {'ok': True, 'session_expired': bool(body.get('session_id')) and not saved})
+            if self.path == '/api/events':
+                if not isinstance(body.get('event'), str) or body['event'] not in EVENTS:
+                    raise ValueError('Evento de diagnóstico inválido.')
+                cleaned = metrics(body.get('data'))
+                camera_id = body.get('camera_id')
+                camera_id = camera_id if isinstance(camera_id, str) and camera_id in MANAGER.controllers else ''
+                if body['event'] == 'upstream_failure':
+                    with MANAGER.lock:
+                        current = next((dict(c) for c in MANAGER.config['cameras'] if c['id'] == body.get('camera_id')), None)
+                    if current:
+                        cleaned['connectivity'] = diagnose(current)['code']
+                try:
+                    saved = LOGS.record(body.get('session_id'), body['event'], camera_id, body.get('attempt_id'), cleaned)
+                except OSError:
+                    saved = True
+                return self.respond(200, {'ok': True, 'session_expired': bool(body.get('session_id')) and not saved})
             action = self.path.removeprefix('/api/')
             if action == 'diagnose':
                 with MANAGER.lock:
@@ -98,8 +166,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {'ok': True, **diagnose(camera)})
             if action == 'discover':
                 return self.respond(200, {'ok': True, 'catalog': MANAGER.scan(body.get('interface'))})
+            if action == 'spotlight':
+                return self.respond(200, MANAGER.spotlight(body))
+            if action == 'talk':
+                return self.respond(200, MANAGER.talk(body))
+            if action == 'sd-media':
+                return self.respond(200, MANAGER.sd_media(body))
+            if action == 'sd-list':
+                return self.respond(200, MANAGER.sd_list(body))
             if action in ('save', 'remove', 'rebind', 'preferences'):
-                return self.respond(200, MANAGER.change(action, body))
+                result = MANAGER.change(action, body)
+                MANAGER.observe('configuration_' + action, revision=MANAGER.revision)
+                return self.respond(200, result)
             # Stop remains available while a move holds the catalog lock.
             if action == 'stop':
                 controller = MANAGER.controllers.get(body.get('id'))
@@ -131,4 +209,13 @@ if __name__ == "__main__":
     threading.Thread(target=MANAGER.background, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
-    server.serve_forever()
+    import signal
+    def terminate(*_):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        server.serve_forever()
+    finally:
+        MANAGER.talk_service.cancel()
+        MANAGER.recordings.reset()
+        server.server_close()
