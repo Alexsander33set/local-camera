@@ -14,7 +14,7 @@ Oferecer vídeo, cadastro de câmeras e configurações no navegador do próprio
 
 ## Brand Personality
 
-Simples, direto e cuidadoso. Interface em português; preservar o visual existente aprovado no uso anterior.
+Simples, direto e cuidadoso. Interface em português. Manter a logo e usar superfícies de grafite no tema escuro e cinza frio no claro. O vinho sinaliza a seleção e as ações principais. Estados de conexão, erro e luz têm cores próprias acompanhadas de texto.
 
 ## Anti-references
 

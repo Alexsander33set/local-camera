@@ -2,7 +2,7 @@
 
 Vídeo de câmeras RTSP, movimento e controles Yoosee no navegador, sem depender do aplicativo do fabricante para o uso diário. Instalação por usuário no Linux, interface em português e acesso restrito ao próprio computador.
 
-**Em desenvolvimento.** Testado com uma câmera genérica que usa Yoosee, identificada via ONVIF como `Technology / IPC`, firmware `37.00.14`. Isso não implica compatibilidade com todas as câmeras Yoosee ou ONVIF. O spotlight foi validado nesse aparelho e requer um vínculo local obtido da captura autorizada do cliente Yoosee.
+**Em desenvolvimento.** Testado com uma câmera genérica que usa Yoosee, identificada via ONVIF como `Technology / IPC`, firmware `37.00.14`. Isso não implica compatibilidade com todas as câmeras Yoosee ou ONVIF. O controle da luz branca (Spotlight no Yoosee) foi validado nesse aparelho e requer um vínculo local obtido da captura autorizada do cliente Yoosee.
 
 ## O que funciona
 
@@ -32,7 +32,7 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 | Windows e macOS | Ainda não suportados pelo instalador |
 | Câmera | RTSP habilitado e acessível pela mesma LAN |
 | Movimentação | Perfil Yoosee específico; configurável e opcional |
-| Spotlight | Controle local validado no aparelho testado, com vínculo privado prévio |
+| Luz branca (Spotlight) | Controle local validado no aparelho testado, com vínculo privado prévio |
 | Listagem do SD | Dias e gravações paginadas no perfil Yoosee vinculado |
 | Interfone | Experimental, com vínculo Yoosee e `libopencore-amrnb0`; dois bipes confirmados pelo usuário no aparelho testado |
 | Reprodução/download SD | MP4 original pelo perfil Yoosee vinculado, até 64 MiB por arquivo |
@@ -71,18 +71,22 @@ Para instalar e usar, não é necessário instalar Node.js, npm, pip, ambiente v
 
 Na primeira instalação, o instalador prepara um **cadastro vazio**. Abra **Câmera local** pelo menu para cadastrar seus aparelhos pelo navegador. Não é mais necessário digitar IP ou senha no terminal. Para manter o assistente antigo, use `sh install.sh --terminal-setup`.
 
-No painel, abra **Gerenciar câmeras**:
+No painel, abra **Câmeras** e escolha **Buscar na rede**:
 
 1. Escolha a interface da rede em que a câmera está conectada (por exemplo, a conexão Ethernet do computador). Interfaces Docker/VPN podem aparecer; escolha a LAN correta.
 2. Clique em **Buscar câmeras**, selecione um resultado e escolha adicionar uma nova câmera ou vinculá-la a uma já cadastrada. A descoberta sozinha não cadastra nem autentica nenhum aparelho.
 3. Preencha nome, usuário e **senha RTSP/NVR**, confirme o destino das credenciais e salve. Se nenhuma câmera for encontrada, use **Adicionar pelo endereço IP**.
-4. Selecione a câmera na barra acima do vídeo. Principal e Leve continuam sendo qualidades da câmera selecionada. Cada aba pode selecionar uma câmera diferente; não há mosaico nesta versão.
+4. No **Monitor**, selecione a câmera acima do vídeo. Em **Opções de vídeo**, escolha a qualidade Principal ou Leve da câmera selecionada. Cada aba pode selecionar uma câmera diferente; não há mosaico nesta versão.
 
 Os caminhos `/onvif1` e `/onvif2` e o perfil de movimento são padrões do firmware Yoosee testado, não valores universais ONVIF. Ajuste-os em **Configurações avançadas**. Descobrir uma câmera não confirma suporte ao vídeo nem autenticação. Salvar registra a configuração; o vídeo comprova se caminho, senha e codec funcionam.
 
 ### Navegação, temas e avisos
 
-**Início** concentra o vídeo e os controles. **Câmeras** reúne a lista, a busca e os formulários de cada aparelho. **Preferências** contém aparência e busca automática. O caminho de navegação acima do conteúdo permite voltar ao início ou à lista, e os botões Voltar/Avançar do navegador funcionam entre essas telas. O vídeo é desconectado ao sair do Início e retomado quando você volta.
+**Monitor** concentra o vídeo e os controles da câmera selecionada. Os recursos habilitados aparecem ao lado do vídeo. Em **Recursos e informações**, confira os recursos indisponíveis, o endereço e o firmware. **Gravações** abre o cartão SD da câmera selecionada, com calendário, linha do tempo e arquivos para reproduzir ou baixar.
+
+No Monitor, selecione a câmera no topo de **Comandos da câmera**. A engrenagem na barra do reprodutor abre qualidade, modo de reprodução e reconexão. Em telas maiores, **Recolher menu** deixa apenas os ícones de navegação. A escolha é salva no navegador.
+
+**Câmeras** reúne a lista, a busca e os formulários de cada aparelho. **Preferências** contém aparência, busca automática e diagnóstico. O vídeo é desconectado ao sair do Monitor e retomado quando você volta.
 
 Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. Somente a escolha do tema é salva no localStorage deste navegador; credenciais continuam no arquivo privado da instalação.
 
@@ -94,7 +98,7 @@ Os avisos distinguem espera por vídeo, credenciais recusadas, caminho de fluxo 
 
 Em **Interfone → Falar pela câmera**, autorize o microfone no navegador. Espere a indicação **Microfone ativo** antes de falar; clique em **Parar de falar** ou pressione `Esc` para encerrar. Use fones para evitar que o áudio reproduzido volte ao microfone.
 
-Cada fala dura no máximo 15 segundos. Trocar de câmera, sair do Início, ocultar a aba ou tirar o foco do painel encerra a captura. O servidor também encerra após 1,2 segundo sem novos blocos de áudio. Atrasos ou fila cheia interrompem a sessão, sem acumular fala antiga. O áudio permanece na memória durante o envio: não é salvo em arquivos, registros ou armazenamento do navegador.
+Cada fala dura no máximo 15 segundos. Trocar de câmera, sair do Monitor, ocultar a aba ou tirar o foco do painel encerra a captura. O servidor também encerra após 1,2 segundo sem novos blocos de áudio. Atrasos ou fila cheia interrompem a sessão, sem acumular fala antiga. O áudio permanece na memória durante o envio: não é salvo em arquivos, registros ou armazenamento do navegador.
 
 Requer navegador com `getUserMedia` e `AudioWorklet`, acesso por `localhost`/`127.0.0.1`, biblioteca AMR do sistema e vínculo Yoosee local. Continua experimental: validado neste firmware, sem ensaio de uso prolongado ou garantia para outros modelos. O áudio recebido continua no controle de volume do vídeo e pode ter atraso de reprodução.
 
@@ -292,18 +296,22 @@ Projeto independente, sem afiliação ao Yoosee ou aos fabricantes das câmeras.
 
 A [análise do PC](docs/yoosee-reverse-engineering.md) documenta a descoberta UDP validada e o protocolo do SDK. A [análise do APK](docs/yoosee-mobile-protocol.md) mapeia luz, intercomunicador e SD, separando comandos encontrados de funções efetivamente testadas. Spotlight, interfone, listagem, reprodução e download de gravações SD estão integrados no perfil validado. O teste experimental de retorno de áudio está em `tools/yoosee_audio_probe.py`.
 
-### Spotlight local
+### Luz branca da câmera
 
-Na tela inicial, use **Spotlight → Consultar estado** e depois **Ligar/Desligar**. O painel só mostra o novo estado após a confirmação e uma leitura da câmera. Em caso de falha, consulte novamente antes de repetir o comando. A descoberta confirma o ID cadastrado e obtém a porta UDP atual antes de cada operação; mudanças de IP continuam sendo tratadas em **Atualizar endereço**.
+**Luz branca** acende o LED da câmera para iluminar a área filmada. Ao selecionar uma câmera vinculada no Monitor, o painel consulta a luz uma vez e libera **Ligar luz** ou **Desligar luz** após receber o estado do aparelho. Use **Atualizar estado** se a luz tiver sido alterada fora do painel. Após uma falha, use **Consultar luz** para recuperar o estado antes de tentar alterar de novo.
+
+A luz branca é independente do modo noturno infravermelho e do LED de status. O painel confirma o ID cadastrado e obtém a porta UDP atual antes de cada operação. Mudanças de IP são tratadas em **Atualizar endereço**.
 
 O controle aparece apenas em câmeras com vínculo local. Nesta fase, a preparação é técnica: `tools/yoosee_pair_capture.py` importa uma captura autorizada que contenha a consulta tipo 12 e extrai o material de enquadramento da DLL PC verificada. Parâmetros: `PCAP --camera-ip IP --device-id ID --sdk-dll CAMINHO --output CAMINHO_PRIVADO/yoosee-pairings.json`. O arquivo deve ficar ao lado de `settings.json` na instalação, com permissão 0600. Não envie esse arquivo nem a captura ao repositório. O vínculo não é criado automaticamente a partir de um anúncio LAN, e sua duração após mudanças de conta/firmware ainda não foi estabelecida.
 
 ### Consultar, reproduzir e baixar gravações do cartão SD
 
-Na tela inicial, **Gravações no cartão SD** aparece para a câmera com vínculo Yoosee local. Escolha uma data e use **Consultar dias do mês** ou **Listar gravações**. A lista mostra até 50 registros por página, horários no fuso indicado na tela, duração e tipo. **Anterior/Próxima** consultam outras páginas. Trocar a data limpa a lista anterior.
+Abra **Gravações** e selecione uma câmera com vínculo Yoosee local. O calendário verifica os arquivos por dia no fuso do navegador, incluindo gravações que passam da meia-noite. Selecione um dia para ver os trechos gravados na linha do tempo, ou informe a data em **Ir para uma data** e use **Ver dia**.
 
-**Reproduzir** transfere o MP4 original completo e abre os controles de vídeo, incluindo pausa e busca no tempo. **Baixar MP4** prepara o mesmo arquivo e inicia o salvamento; se o navegador bloquear o início automático, use **Salvar MP4**. A gravação testada contém H.264 e AAC; outros codecs podem exigir um reprodutor externo.
+Use **Dia inteiro** para ver a cobertura do dia ou **Uma hora** para ver as divisões entre arquivos e selecionar um instante com mais precisão. Clique em um trecho ou informe horas, minutos e segundos em **Horário** e use **Reproduzir horário**. O painel baixa o MP4 que cobre aquele ponto, posiciona o reprodutor e inicia a reprodução. Em uma lacuna, a indicação é de ausência de gravação para o horário.
 
-Há uma transferência por vez, limite de 64 MiB por arquivo e orçamento de 125 segundos, com interrupção após cinco segundos sem dados. **Cancelar transferência** encerra a operação. Trocar câmera, data, página da lista ou sair da tela fecha a mídia e libera seu arquivo temporário. O servidor usa uma pasta privada (0700), arquivos 0600 e remove o cache após entregar o arquivo ao navegador. Uma seleção da lista expira após dez minutos; consulte novamente se necessário. Arquivos maiores, transferência parcial e retomada de download não são suportados.
+**Arquivos do dia** mostra até 50 registros por página, com horário, duração e tipo. **Contínua** é o nome exibido para o tipo `allday` informado pela câmera. A listagem atual não traz marcações independentes de detecção de movimento. **Reproduzir** abre o arquivo desde o início. **Baixar MP4** inicia o salvamento do original. Se o navegador bloquear o início automático, use **Salvar MP4**. A gravação testada contém H.264 e AAC. Outros codecs podem exigir um reprodutor externo.
+
+Há uma transferência por vez, limite de 64 MiB por arquivo e orçamento de 125 segundos, com interrupção após cinco segundos sem dados. **Cancelar transferência** encerra a operação. Trocar câmera, data ou sair da tela fecha a mídia e libera seu arquivo temporário. O servidor usa uma pasta privada (0700), arquivos 0600 e remove o cache após entregar o arquivo ao navegador. Uma seleção da lista expira após dez minutos. A linha do tempo atualiza a seleção ao clicar em um horário. Arquivos maiores, transferência parcial e retomada de download não são suportados.
 
 Nenhuma operação de exclusão/formatação é oferecida. O perfil atual aceita consultas de arquivos de até 24 horas e datas de até 32 dias. Não confunda um erro de consulta com cartão vazio.

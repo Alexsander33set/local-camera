@@ -21,7 +21,7 @@ function setup(request) {
   w.fetch = async (path, options) => {fetches.push({path,options});return {ok:true,headers:{get:()=> '100'},blob:async()=>({size:100})};};
   w.eval(script);
   const root = w.document.querySelector('#sd-media');
-  const media = new w.CameraSdMedia({root, getToken:()=> 'fixture-token', getCamera:()=>camera, isHome:()=>home,
+  const media = new w.CameraSdMedia({root, getToken:()=> 'fixture-token', getCamera:()=>camera, isActive:()=>home,
     request:async body => {calls.push(body);return request ? request(body) : body.action === 'start' ? ready : {ok:true};}});
   return {dom,w,root,media,calls,revoked,fetches,downloads,setCamera:value=>{camera=value;},away:()=>{home=false;media.refresh();}};
 }
@@ -53,6 +53,23 @@ test('download mode starts a save and retains an explicit fallback link', async 
   } finally {t.dom.window.close();}
 });
 
+test('timeline playback seeks after metadata and starts at the requested offset', async () => {
+  const t = setup();
+  try {
+    const video = t.root.querySelector('video');
+    Object.defineProperty(video, 'duration', {value:60});
+    const starts = [];
+    video.play = async () => { starts.push(video.currentTime); };
+    await t.media.start(entry,'play',17.5);
+    assert.deepEqual(starts,[]);
+    video.dispatchEvent(new t.w.Event('loadedmetadata'));
+    assert.deepEqual(starts,[17.5]);
+    await t.media.start(entry,'play',70);
+    video.dispatchEvent(new t.w.Event('loadedmetadata'));
+    assert.match(t.root.querySelector('[role="status"]').textContent,/termina antes/);
+    assert.deepEqual(starts,[17.5]);
+  } finally {t.dom.window.close();}
+});
 test('late start after navigation is cancelled without fetching or playing', async () => {
   let resolve;
   const t = setup(body=>body.action==='start' ? new Promise(r=>{resolve=r;}) : {ok:true});

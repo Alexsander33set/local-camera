@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const html = readFileSync(new URL('../camera_local/index.html', import.meta.url), 'utf8');
 const script = readFileSync(new URL('../camera_local/app.js', import.meta.url), 'utf8').replaceAll('__VIDEO_ORIGIN__', 'http://127.0.0.1:1984');
+const sdBrowser = readFileSync(new URL('../camera_local/sd-browser.js', import.meta.url), 'utf8');
 const defaults = {host:'192.168.50.20', username:'admin',name:'Entrada',id:'camera',identity:'',rtsp_port:554,onvif_port:5000,main_path:'/onvif1',sub_path:'/onvif2',ptz_enabled:false,ptz_path:'/onvif/deviceio_service',profile:'IPCProfilesToken1',step_seconds:.8,firmware:'fixture'};
 async function tick() { for (let n=0;n<4;n++) await new Promise(resolve => setTimeout(resolve, 0)); }
 async function setup(cameras = [], fixtures = {}) {
@@ -40,40 +41,63 @@ async function setup(cameras = [], fixtures = {}) {
     }
     return {ok:true,json:async()=>structuredClone(result)};
   };
+  if (fixtures.media) w.CameraSdMedia = class { clear() {} refresh() {} start(...args) { fixtures.media(...args); } };
+  w.eval(sdBrowser);
   w.eval(script); await tick();
   return {w,calls,dom,setCatalog(value){catalog={...catalog,...value};},async poll(){await poll();await tick();},$:(s)=>w.document.querySelector(s)};
 }
 
 test('spotlight requires a confirmed state and clears it after a failed write', async () => {
   let fail = false;
+  let resolveStatus;
   const t = await setup([{...defaults,yoosee_id:'123',spotlight_paired:true}], {
-    spotlight: async body => ({ok:!fail,json:async()=>fail ? {error:'Sem confirmação'} : {ok:true,id:body.id,enabled:body.action==='set' ? body.enabled : false}})
+    spotlight: body => body.action === 'status'
+      ? new Promise(resolve => { resolveStatus = enabled => resolve({ok:true,json:async()=>({id:body.id,enabled})}); })
+      : Promise.resolve({ok:!fail,json:async()=>fail ? {error:'Sem confirmação'} : {id:body.id,enabled:body.enabled}})
   });
   try {
+    const lightCalls = () => t.calls.filter(c => c.path === '/api/spotlight').map(c => c.body);
+    assert.deepEqual(lightCalls(), [{id:'camera',action:'status'}]);
     assert.equal(t.$('#spotlight-toggle').disabled,true);
-    t.$('#spotlight-refresh').click(); await tick();
+    resolveStatus(false); await tick();
     assert.equal(t.$('#spotlight-toggle').disabled,false);
+    assert.equal(t.$('#spotlight-toggle').textContent,'Ligar luz');
+    assert.equal(t.$('#spotlight-availability').textContent,'Desligada');
+    await t.poll();
+    assert.equal(lightCalls().length,1);
     t.$('#spotlight-toggle').click(); await tick();
-    assert.deepEqual(t.calls.filter(c=>c.path==='/api/spotlight').at(-1).body,{id:'camera',action:'set',enabled:true});
-    assert.equal(t.$('#spotlight-toggle').textContent,'Desligar');
+    assert.deepEqual(lightCalls().at(-1),{id:'camera',action:'set',enabled:true});
+    assert.equal(t.$('#spotlight-toggle').textContent,'Desligar luz');
     fail=true;t.$('#spotlight-toggle').click();await tick();
     assert.equal(t.$('#spotlight-toggle').disabled,true);
+    assert.equal(t.$('#spotlight-availability').textContent,'A verificar');
     assert.match(t.$('#spotlight-status').textContent,/Sem confirmação/);
+    t.$('#spotlight-refresh').click(); await tick();
+    resolveStatus(true); await tick();
+    assert.equal(t.$('#spotlight-toggle').textContent,'Desligar luz');
   } finally {t.dom.window.close();}
 });
 
 test('spotlight discards a late response after the selected camera changes', async () => {
-  let resolve;
-  const t = await setup([{...defaults,spotlight_paired:true}, {...defaults,id:'other',spotlight_paired:true}], {
-    spotlight: () => new Promise(r=>{resolve=r;})
+  const pending = new Map();
+  const t = await setup([{...defaults,spotlight_paired:true}, {...defaults,id:'other',spotlight_paired:true}, {...defaults,id:'unpaired'}], {
+    spotlight: body => new Promise(resolve => {
+      pending.set(body.id, enabled => resolve({ok:true,json:async()=>({id:body.id,enabled})}));
+    })
   });
   try {
-    t.$('#spotlight-refresh').click();await tick();
-    assert.equal(t.$('#camera-select').disabled,true);
+    assert.equal(t.$('#camera-select').disabled,false);
     t.$('#camera-select').value='other';t.$('#camera-select').dispatchEvent(new t.w.Event('change'));
-    resolve({ok:true,json:async()=>({ok:true,id:'camera',enabled:true})});await tick();
+    pending.get('camera')(true); await tick();
     assert.equal(t.$('#spotlight-toggle').disabled,true);
-    assert.match(t.$('#spotlight-status').textContent,/Consulte/);
+    assert.equal(t.$('#spotlight-availability').textContent,'A verificar');
+    assert.equal(pending.has('other'),true);
+    pending.get('other')(false); await tick();
+    assert.equal(t.$('#spotlight-availability').textContent,'Desligada');
+    t.$('#camera-select').value='unpaired';t.$('#camera-select').dispatchEvent(new t.w.Event('change'));
+    assert.equal(t.$('#spotlight-section').hidden,true);
+    assert.equal(t.$('#light-capability').textContent,'Sem vínculo local');
+    assert.equal(pending.has('unpaired'),false);
   } finally {t.dom.window.close();}
 });
 
@@ -83,7 +107,9 @@ test('SD pagination uses explicit pages, safe text and clears results on date ch
   })})});
   try {
     assert.equal(t.calls.some(c=>c.path==='/api/sd-list'),false);
+    t.w.location.hash='recordings'; await tick();
     assert.equal(t.$('#sd-section').hidden,false);
+    assert.equal(t.$('#video').getAttribute('src'),'about:blank');
     t.$('#sd-date').value='2026-11-14';t.$('#sd-files').click();await tick();
     assert.equal(t.$('#sd-rows img'),null);
     assert.equal(t.$('#sd-rows td:nth-child(3)').textContent,'<img src=x>');
@@ -103,13 +129,60 @@ test('SD failure clears old entries and releases camera and light controls', asy
     id:body.id,page:0,pages:2,entries:[{start_ms:body.start_ms,duration_ms:10,type:'allday'}]
   }})});
   try {
+    t.w.location.hash='recordings'; await tick();
     t.$('#sd-files').click();await tick();fail=true;
     t.$('#sd-next').click();await tick();
     assert.equal(t.$('#sd-results').hidden,true);
     assert.equal(t.$('#sd-rows').children.length,0);
     assert.match(t.$('#sd-status').textContent,/SD indisponível/);
     assert.equal(t.$('#camera-select').disabled,false);
+    t.w.location.hash='home'; await tick();
     assert.equal(t.$('#spotlight-refresh').disabled,false);
+  } finally {t.dom.window.close();}
+});
+
+test('SD calendar highlights recordings and a timeline click resolves a fresh file at the chosen offset', async () => {
+  const played = [];
+  const testDate = '2026-11-22';
+  const clipStart = new Date(2026,10,22,11,59,43).getTime();
+  const clip = {start_ms:clipStart,end_ms:clipStart+60000,duration_ms:60000,type:'allday'};
+  const t = await setup([{...defaults,yoosee_paired:true}], {
+    media: (...args) => played.push(args),
+    sd: async body => ({ok:true,json:async()=>({
+      id:body.id,page:0,pages:1,entries:body.kind === 'calendar'
+        ? [{start_ms:new Date(2026,10,22).getTime()}]
+        : [{...clip,...(body.kind === 'files' ? {recording_id:'fresh'} : {})}]
+    })})
+  });
+  try {
+    t.w.location.hash='recordings'; await tick();
+    t.$('#sd-date').value=testDate;
+    t.$('#sd-date').dispatchEvent(new t.w.Event('change'));
+    await tick();
+    const day=t.$('#sd-days [data-date="2026-11-22"]');
+    assert.match(day.getAttribute('aria-label'),/com gravações/);
+    assert.equal(day.classList.contains('has-recordings'),true);
+    day.focus();
+    day.dispatchEvent(new t.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    assert.equal(t.w.document.activeElement.dataset.date,'2026-11-23');
+    assert.equal(t.$('#sd-days button[tabindex="0"]').dataset.date,'2026-11-23');
+    day.click(); await tick();
+    assert.equal(t.$('#sd-timeline').hidden,false);
+    assert.ok(t.$('#sd-coverage').getAttribute('d').length);
+
+    const track=t.$('#sd-track');
+    track.getBoundingClientRect=()=>({left:10,width:1000});
+    track.dispatchEvent(new t.w.MouseEvent('click',{clientX:260,detail:1}));
+    assert.match(t.$('#sd-time-status').textContent,/Nenhuma gravação/);
+    assert.equal(played.length,0);
+    track.dispatchEvent(new t.w.MouseEvent('click',{clientX:510,detail:1}));
+    await tick();
+    assert.equal(t.$('#sd-time').value,'12:00:00');
+    assert.deepEqual(t.calls.filter(c=>c.path==='/api/sd-list').at(-1).body,
+      {id:'camera',kind:'files',start_ms:clipStart,end_ms:clipStart+999,page:0});
+    assert.equal(played.length,1);
+    assert.equal(played[0][0].recording_id,'fresh');
+    assert.equal(played[0][2],17);
   } finally {t.dom.window.close();}
 });
 

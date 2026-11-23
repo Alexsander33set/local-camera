@@ -1,8 +1,8 @@
 'use strict';
 // One explicit selection at a time. Media lives in a revocable browser Blob.
 globalThis.CameraSdMedia = class CameraSdMedia {
-  constructor({root, request, getToken, getCamera, isHome}) {
-    Object.assign(this, {root, request, getToken, getCamera, isHome});
+  constructor({root, request, getToken, getCamera, isActive}) {
+    Object.assign(this, {root, request, getToken, getCamera, isActive});
     this.generation = 0;
     this.job = null;
     this.url = null;
@@ -23,7 +23,7 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     return c ? `${c.id}/${c.host}/${c.yoosee_id || ''}/${!!c.yoosee_paired}` : '';
   }
   refresh() {
-    if (!this.isHome() || (this.cameraKey && this.cameraKey !== this.key())) this.clear();
+    if (!this.isActive() || (this.cameraKey && this.cameraKey !== this.key())) this.clear();
   }
   clear() {
     this.generation++;
@@ -33,6 +33,7 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     const cancellation = this.job ? this.request({action:'cancel', ...this.job}).catch(() => {}) : Promise.resolve();
     const pending = this.startRequest;
     this.job = null;
+    this.video.onloadedmetadata = null;
     this.video.pause();
     this.video.removeAttribute('src');
     this.video.load();
@@ -42,11 +43,11 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     this.root.hidden = true;
     return Promise.all([cancellation, pending?.catch(() => {})]);
   }
-  async start(entry, mode = 'play') {
+  async start(entry, mode = 'play', offset = 0) {
     const cleared = this.clear();
     const generation = this.generation;
     await cleared;
-    if (generation !== this.generation || !this.isHome() || !this.getCamera()?.yoosee_paired || !entry.recording_id) return;
+    if (generation !== this.generation || !this.isActive() || !this.getCamera()?.yoosee_paired || !entry.recording_id) return;
     const id = this.getCamera().id;
     this.cameraKey = this.key();
     this.root.hidden = false;
@@ -55,9 +56,9 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     this.progress.hidden = false;
     this.progress.removeAttribute('value');
     this.root.querySelector('button').textContent = 'Cancelar transferência';
-    this.root.querySelector('h3').textContent = `Gravação de ${new Date(entry.start_ms).toLocaleString('pt-BR')}`;
+    this.root.querySelector('h3').textContent = `Gravação de ${new Date(entry.start_ms + offset * 1000).toLocaleString('pt-BR')}`;
     this.status.textContent = 'Obtendo o MP4 do cartão SD…';
-    this.root.scrollIntoView({block:'nearest', behavior:'smooth'});
+    this.root.scrollIntoView({block:'nearest'});
     try {
       const pending = this.request({action:'start', id, recording_id:entry.recording_id}).then(async result => {
         if (generation !== this.generation && result.job) await this.request({action:'cancel', id, job:result.job});
@@ -70,7 +71,7 @@ globalThis.CameraSdMedia = class CameraSdMedia {
       if (!/^[A-Za-z0-9_-]{32}$/.test(result.job) || result.id !== id) throw new Error('Resposta de transferência inválida.');
       this.job = {id, job:result.job};
       this.deadline = Date.now() + 130000;
-      await this.poll(generation, mode, result);
+      await this.poll(generation, mode, result, offset);
     } catch (error) { this.fail(generation, error); }
   }
   fail(generation, error) {
@@ -81,9 +82,9 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     this.status.textContent = error.message || 'Falha ao obter a gravação.';
     this.root.querySelector('button').textContent = 'Fechar';
   }
-  async poll(generation, mode, result) {
+  async poll(generation, mode, result, offset) {
     if (generation !== this.generation) return;
-    if (result.state === 'ready') return this.receive(generation, mode, result);
+    if (result.state === 'ready') return this.receive(generation, mode, result, offset);
     if (result.state !== 'loading') throw new Error(result.error || 'A transferência foi cancelada. Selecione a gravação novamente.');
     if (Date.now() > this.deadline) throw new Error('A transferência excedeu o tempo limite. Tente novamente.');
     if (result.total > 0) {
@@ -94,11 +95,11 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     this.timer = setTimeout(async () => {
       try {
         const state = await this.request({action:'status', ...this.job});
-        if (generation === this.generation) await this.poll(generation, mode, state);
+        if (generation === this.generation) await this.poll(generation, mode, state, offset);
       } catch (error) { this.fail(generation, error); }
     }, 500);
   }
-  async receive(generation, mode, result) {
+  async receive(generation, mode, result, offset) {
     const job = {...this.job};
     const controller = new AbortController();
     this.controller = controller;
@@ -128,8 +129,20 @@ globalThis.CameraSdMedia = class CameraSdMedia {
     this.status.textContent = result.browser_compatible ? 'MP4 pronto. Use os controles para reproduzir ou salve uma cópia.' : 'MP4 pronto para baixar. O formato pode exigir outro reprodutor.';
     if (mode === 'play') {
       this.video.hidden = false;
+      if (offset > 0) {
+        this.video.onloadedmetadata = () => {
+          this.video.onloadedmetadata = null;
+          if (generation !== this.generation) return;
+          if (offset >= this.video.duration) {
+            this.status.textContent = 'O MP4 recebido termina antes do horário selecionado.';
+            return;
+          }
+          this.video.currentTime = offset;
+          this.video.play().catch(() => {});
+        };
+      }
       this.video.src = this.url;
-      this.video.play().catch(() => {});
+      if (offset === 0) this.video.play().catch(() => {});
     } else {
       this.link.click();
       this.status.textContent = 'MP4 preparado. Se o download não iniciou, clique em “Salvar MP4”.';

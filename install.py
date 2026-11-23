@@ -135,9 +135,10 @@ def desktop_entry(destination, background=False):
     executable = ''.join('\\' + c if c in '\\"`$' else c for c in executable)
     executable = executable.replace('\\', '\\\\').replace('%', '%%')
     command = '"' + executable + '"' + (' --serve-only' if background else '')
+    icon = str(destination/'marca.svg').replace('\\', '\\\\')
     return ('[Desktop Entry]\nType=Application\nName=Câmera local\n'
             'Comment=Vídeo e controles locais da câmera\nExec=' + command +
-            '\nIcon=camera-video\nTerminal=false\nCategories=AudioVideo;Video;\n')
+            '\nIcon=' + icon + '\nTerminal=false\nCategories=AudioVideo;Video;\n')
 
 
 def main():

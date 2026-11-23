@@ -28,7 +28,7 @@ STATES = {'mode': {'mse', 'webrtc', 'stable', 'fast'},
           'pc': {'none', 'new', 'connecting', 'connected', 'disconnected', 'failed', 'closed'},
           'signal': {'none', 'stable', 'closed', 'have-local-offer', 'have-remote-offer'},
           'ice': {'none', 'new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'},
-          'visibility': {'visible', 'hidden'}, 'page': {'home', 'cameras', 'cameras/edit', 'cameras/discover', 'preferences'}}
+          'visibility': {'visible', 'hidden'}, 'page': {'home', 'recordings', 'cameras', 'cameras/edit', 'cameras/discover', 'preferences'}}
 
 
 def classify_error(text):

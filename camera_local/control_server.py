@@ -93,8 +93,10 @@ class Handler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError, TimeoutError):
                     pass
             return
-        assets = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
-        assets.update({"/sd-media.js": ("sd-media.js", "text/javascript; charset=utf-8"),"/talk.js": ("talk.js", "text/javascript; charset=utf-8"),
+        assets = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
+                  "/marca.svg": ("marca.svg", "image/svg+xml")}
+        assets.update({"/sd-media.js": ("sd-media.js", "text/javascript; charset=utf-8"),
+                       "/sd-browser.js": ("sd-browser.js", "text/javascript; charset=utf-8"), "/talk.js": ("talk.js", "text/javascript; charset=utf-8"),
                        "/audio-capture.js": ("audio-capture.js", "text/javascript; charset=utf-8")})
         if self.path not in assets:
             return self.respond(404, {"error": "Não encontrado."})

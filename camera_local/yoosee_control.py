@@ -151,7 +151,7 @@ class Client:
         data = self.request({'type': 12}).get('data')
         status = data.get('whiteLightStatus') if isinstance(data, dict) else None
         if type(status) is not int or status not in (0, 1):
-            raise ValueError('Esta câmera não retornou um estado de spotlight compatível.')
+            raise ValueError('Esta câmera não retornou um estado de luz compatível.')
         return bool(status)
 
     def set_light(self, enabled):

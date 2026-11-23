@@ -11,13 +11,13 @@ globalThis.CameraTalk = class CameraTalk {
     window.addEventListener('blur', () => { if (this.active?.session) this.stop(); });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') this.stop(); });
   }
-  identity() { const c = this.getCamera(); return c ? `${c.id}/${c.host}/${c.yoosee_id || ''}` : ''; }
+  identity() { const c = this.getCamera(); return c ? `${c.id}/${c.host}/${c.yoosee_id || ''}/${!!c.talk_available}` : ''; }
   say(text, error = false) { this.status.textContent = text; this.status.classList.toggle('error', error); }
   refresh() {
     if (this.active && (this.active.key !== this.identity() || !this.isHome())) this.stop();
     if (this.key !== this.identity()) {
       this.key = this.identity();
-      if (!this.active) this.say(this.getCamera()?.talk_available ? 'Clique para falar. O navegador pedirá acesso ao microfone.' : 'O interfone desta câmera ainda não está disponível.');
+      if (!this.active) this.say(this.getCamera()?.talk_available ? '' : 'O interfone desta câmera ainda não está disponível.');
     }
     this.button.disabled = !this.active && !this.getCamera()?.talk_available;
     this.button.textContent = this.active ? 'Parar de falar' : 'Falar pela câmera';

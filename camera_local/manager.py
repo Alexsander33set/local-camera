@@ -11,7 +11,7 @@ import discovery
 from catalog import normalize, public, FIELDS, identity_conflict, identity_matches
 from onvif import Controller
 from yoosee_control import Client as YooseeClient, load_pairings
-from yoosee_sd import list_page
+from yoosee_sd import list_calendar, list_page, list_timeline
 from yoosee_talk import TalkService
 from yoosee_audio import available as audio_available
 from recordings import Recordings
@@ -109,7 +109,7 @@ class Manager:
         raise ValueError('Câmera não encontrada. Atualize a lista.')
 
     def sd_list(self, body):
-        if body.get('kind') not in ('dates', 'files'):
+        if body.get('kind') not in ('dates', 'files', 'timeline', 'calendar'):
             raise ValueError('Consulta SD inválida.')
         if not self.light_lock.acquire(blocking=False):
             raise BlockingIOError('Aguarde a consulta da câmera em andamento.')
@@ -120,8 +120,13 @@ class Manager:
             if profile is None:
                 raise ValueError('A câmera ainda não tem vínculo Yoosee local.')
             with YooseeClient(camera, profile) as client:
-                result = list_page(client, body.get('start_ms'), body.get('end_ms'),
-                                   body.get('page', 0), body['kind'] == 'dates')
+                if body['kind'] == 'calendar':
+                    result = list_calendar(client, body.get('day_starts'))
+                elif body['kind'] == 'timeline':
+                    result = list_timeline(client, body.get('start_ms'), body.get('end_ms'))
+                else:
+                    result = list_page(client, body.get('start_ms'), body.get('end_ms'),
+                                       body.get('page', 0), body['kind'] == 'dates')
             if body['kind'] == 'files':
                 result['entries'] = self.recordings.remember(camera, result['entries'])
             return {'ok': True, 'id': camera['id'], **result}

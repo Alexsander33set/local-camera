@@ -1,9 +1,9 @@
 import struct
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from test_core import ROOT
-from yoosee_sd import DAY_MS, list_page, parse_page
+from yoosee_sd import DAY_MS, list_calendar, list_page, list_timeline, parse_page
 
 
 def page(count=2, types=1, package=0xffffffff, index=0):
@@ -38,6 +38,35 @@ class SdTests(unittest.TestCase):
         with self.assertRaises(ValueError):accept(255,b'')
         for args in ((0,DAY_MS,0,False),(0,32*DAY_MS,0,True),(0,1,True,False),(-1,0,0,False)):
             with self.assertRaises(ValueError):list_page(client,*args)
+
+    def test_timeline_includes_midnight_overlap_and_all_pages_without_duplicate_records(self):
+        client = Mock()
+        def entry(start,end):
+            return {'start_ms':start,'end_ms':end,'duration_ms':end-start,'type':'allday'}
+        previous, first, second, extra = (entry(DAY_MS-20,DAY_MS+10), entry(DAY_MS+15,DAY_MS+20),
+                                          entry(DAY_MS+25,DAY_MS+35), entry(2*DAY_MS+10,2*DAY_MS+20))
+        with patch('yoosee_sd.list_page', side_effect=[
+            {'pages':1,'entries':[previous,entry(DAY_MS-40,DAY_MS-30)]},
+            {'pages':2,'entries':[first]}, {'pages':2,'entries':[second,first]},
+            {'pages':1,'entries':[extra]}
+        ]) as pages:
+            result = list_timeline(client, DAY_MS, 2*DAY_MS+100)
+        self.assertEqual(result['entries'], [previous, first, second, extra])
+        self.assertEqual([call.args[1:] for call in pages.call_args_list],
+                         [(0, DAY_MS-1), (DAY_MS, 2*DAY_MS-1), (DAY_MS, 2*DAY_MS-1, 1),
+                          (2*DAY_MS, 2*DAY_MS+100)])
+
+    def test_calendar_marks_local_recorded_days_including_midnight_overlap(self):
+        first = DAY_MS + 3 * 3_600_000
+        second, third, end = (first + i * DAY_MS for i in range(1, 4))
+        with patch('yoosee_sd.list_page', side_effect=[
+            {'entries': []},
+            {'entries': [{'start_ms': second - 2000, 'end_ms': second + 2000}]},
+            {'entries': []}, {'entries': []}
+        ]) as pages:
+            result = list_calendar(Mock(), [first, second, third, end])
+        self.assertEqual(result['entries'], [{'start_ms': first}, {'start_ms': second}])
+        self.assertEqual(pages.call_args_list[-1].args[1:], (third, end - 1))
 
 
 if __name__ == '__main__':unittest.main()
