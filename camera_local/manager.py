@@ -1,5 +1,6 @@
 """Catalog mutations, explicit rebinding and discovery suggestions."""
 import copy
+import ipaddress
 from pathlib import Path
 import secrets
 import subprocess
@@ -33,6 +34,8 @@ class Manager:
         self.revision = 0
         self.results = {}
         self.scan_time = 0
+        self.scan_macs = {}
+        self.scan_interface = ''
         self.scan_error = ''
         self.apply = apply or self.restart_video
         self.observer = observer or (lambda event, data: None)
@@ -56,10 +59,18 @@ class Manager:
             else:
                 self.playback_progress[camera_id] = (point, previous[1] if previous else 0)
 
+    def discovery_interface(self, networks):
+        if self.config['discovery_interface']:
+            return self.config['discovery_interface']
+        hosts = [ipaddress.ip_address(c['host']) for c in self.config['cameras']]
+        choices = [n['name'] for n in networks if not hosts or any(
+            host in ipaddress.ip_network(n['network']) for host in hosts)]
+        return choices[0] if len(choices) == 1 else ''
+
     def automatic_scan(self):
         with self.lock:
             now = time.monotonic()
-            if not self.config['auto_discovery']:
+            if not self.config['auto_discovery'] or not self.config['cameras']:
                 return
             if any(now - last < 90 for point, last in self.playback_progress.values()):
                 self.observe('discovery_skipped', reason='playing')
@@ -67,9 +78,11 @@ class Manager:
             if self.last_auto_scan and now - self.last_auto_scan < 300:
                 self.observe('discovery_skipped', reason='cooldown')
                 return
-            interface = self.config['discovery_interface']
+            interface = self.discovery_interface(discovery.interfaces())
+            if not interface:
+                return
             self.last_auto_scan = now
-        self.scan(interface)
+        self.scan(interface, automatic=True)
 
     def view(self):
         with self.lock:
@@ -81,7 +94,8 @@ class Manager:
                 camera['yoosee_paired'] = camera['spotlight_paired']
                 camera['sd_export_available'] = camera['yoosee_paired'] and export_available
                 camera['talk_available'] = camera['yoosee_paired'] and audio_available()
-            config.update(revision=self.revision, networks=discovery.interfaces(),
+            networks = discovery.interfaces()
+            config.update(revision=self.revision, networks=networks, discovery_interface=self.discovery_interface(networks),
                           discovered=list(self.results.values()) if time.monotonic() - self.scan_time <= 120 else [],
                           discovery_error=self.scan_error)
             return config
@@ -210,9 +224,13 @@ class Manager:
                     camera['ptz_enabled'] = fields.get('ptz_enabled', False)
                     if body.get('discovery_id'):
                         result = self.result(body['discovery_id'])
+                        if config['auto_discovery'] and not config['discovery_interface']:
+                            config['discovery_interface'] = self.scan_interface
                         camera.update(host=result['host'], onvif_port=result.get('onvif_port', camera['onvif_port']),
                                       rtsp_port=result.get('rtsp_port', camera['rtsp_port']), identity=result['identity'],
                                       yoosee_id=result.get('yoosee_id', ''))
+                if not current and camera.get('yoosee_id') and camera['host'] in self.scan_macs:
+                    camera['mac'] = self.scan_macs[camera['host']]
                 if body.get('confirm_credentials') is not True:
                     raise ValueError('Confirme o envio das credenciais à câmera informada.')
                 if current:
@@ -238,10 +256,16 @@ class Manager:
                     if camera['id'] == camera_id:
                         camera.update(host=new_host, identity=epr, onvif_port=port,
                                       yoosee_id=result.get('yoosee_id', '') if result else '')
+                        camera.pop('mac', None)
+                        if camera['yoosee_id'] and new_host in self.scan_macs:
+                            camera['mac'] = self.scan_macs[new_host]
                         if result and 'rtsp_port' in result:
                             camera['rtsp_port'] = result['rtsp_port']
             elif action == 'preferences':
-                config.update(auto_discovery=body.get('auto_discovery'), discovery_interface=body.get('interface'))
+                if body.get('auto_discovery') and not body.get('interface'):
+                    raise ValueError('Escolha a rede para a busca automática.')
+                config.update(auto_discovery=body.get('auto_discovery'), discovery_interface=body.get('interface'),
+                              auto_rebind=body.get('auto_rebind', False))
             else:
                 raise ValueError('Ação inválida.')
             result = self.persist(config, restart=action != 'preferences')
@@ -259,26 +283,70 @@ class Manager:
             raise ValueError('Mais de um aparelho anunciou essa identidade. Use cadastro manual e confira o dispositivo.')
         return result
 
-    def scan(self, interface, include_rtsp=True):
+    def reconcile_addresses(self):
+        config = copy.deepcopy(self.config)
+        cameras = {c['id']: c for c in config['cameras']}
+        moves = {}
+        for found in self.results.values():
+            host = found['host']
+            mac = self.scan_macs.get(host)
+            if not mac or found['ambiguous'] or len(found['matches']) != 1 or not found.get('yoosee_id'):
+                continue
+            camera = cameras[found['matches'][0]]
+            if (camera['yoosee_id'] != found['yoosee_id'] or found.get('rtsp_port') != camera['rtsp_port']
+                    or any(c.get('mac') == mac and c['id'] != camera['id'] for c in cameras.values())):
+                continue
+            if host == camera['host'] and not camera.get('mac'):
+                camera['mac'] = mac
+            elif host != camera['host'] and camera.get('mac') == mac:
+                moves[camera['id']] = host
+
+        # Apply swaps together, but never move onto a camera that stays put.
+        while moves:
+            occupied = {c['host'] for c in cameras.values() if c['id'] not in moves}
+            allowed = {key: host for key, host in moves.items() if host not in occupied}
+            if allowed == moves:
+                break
+            moves = allowed
+        if moves:
+            for key, host in moves.items():
+                cameras[key]['host'] = host
+            result = self.persist(config)
+            return dict(result['catalog'], updated_addresses=moves, discovery_error=result['warning'])
+        if config != self.config:
+            write(self.path, config)
+            self.config = config
+        return self.view()
+
+    def scan(self, interface, include_rtsp=True, automatic=False):
         if not self.scan_lock.acquire(blocking=False):
             raise BlockingIOError('Uma busca já está em andamento.')
         try:
             if self.scan_time and time.monotonic() - self.scan_time < 10:
                 raise BlockingIOError('Aguarde dez segundos entre buscas.')
             with self.lock:
+                revision = self.revision
                 previous = dict(self.results)
                 ports = tuple(dict.fromkeys([554] + [c['rtsp_port'] for c in self.config['cameras']]))[:2]
+                recovery_ports = {}
+                if automatic and self.config['auto_discovery'] and self.config['auto_rebind']:
+                    recovery_ports = {c['yoosee_id']: c['rtsp_port'] for c in self.config['cameras'] if c['yoosee_id']}
             started = time.monotonic()
             self.observe('discovery_start', rtsp=include_rtsp)
             try:
-                results = discovery.discover(interface, include_rtsp=include_rtsp, rtsp_ports=ports)
+                results = discovery.discover(interface, include_rtsp=include_rtsp, rtsp_ports=ports,
+                                             recovery_ports=recovery_ports)
             except Exception:
                 with self.lock:
                     self.scan_time = time.monotonic()
                     self.results = {}
                 self.observe('discovery_failed', duration_ms=round((time.monotonic() - started) * 1000))
                 raise
+            macs = discovery.reachable_macs(interface) if any(r.get('yoosee_id') for r in results) else {}
             with self.lock:
+                self.scan_interface = interface
+                self.scan_macs = {r['host']: macs[r['host']] for r in results if r['host'] in macs
+                                  and list(macs.values()).count(macs[r['host']]) == 1}
                 identifiers = {field: [r[field] for r in results if r.get(field)]
                                for field in ('identity', 'yoosee_id')}
                 self.results = {}
@@ -295,6 +363,9 @@ class Manager:
                 self.scan_time = time.monotonic()
                 self.scan_error = ''
                 self.observe('discovery_end', count=len(results), duration_ms=round((time.monotonic() - started) * 1000))
+                if (automatic and self.revision == revision and self.config['auto_discovery']
+                        and self.config['auto_rebind'] and interface == self.discovery_interface(discovery.interfaces())):
+                    return self.reconcile_addresses()
                 return self.view()
         finally:
             self.scan_lock.release()

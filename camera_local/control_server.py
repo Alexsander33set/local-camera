@@ -165,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
                     camera = dict(MANAGER.camera(body.get('id')))
                 return self.respond(200, {'ok': True, **diagnose(camera)})
             if action == 'discover':
-                return self.respond(200, {'ok': True, 'catalog': MANAGER.scan(body.get('interface'))})
+                return self.respond(200, {'ok': True, 'catalog': MANAGER.scan(body.get('interface'), automatic=body.get('automatic') is True)})
             if action == 'spotlight':
                 return self.respond(200, MANAGER.spotlight(body))
             if action == 'talk':

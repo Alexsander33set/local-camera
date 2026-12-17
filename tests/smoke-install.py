@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='camera smoke ') as tmp:
     env = environment(base)
     target = base/'runtime with spaces'
     config = json.loads((ROOT/'config.example.json').read_text())
-    config.update(panel_port=PANEL_PORT, video_port=VIDEO_PORT)
+    config.update(panel_port=PANEL_PORT, video_port=VIDEO_PORT, auto_discovery=False, auto_rebind=False)
     config['cameras'][0].update(host='192.168.50.20', password='fixture-only', ptz_enabled=False)
     private = base/'private.json'
     private.write_text(json.dumps(config)); private.chmod(0o600)
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix='camera onboarding ') as tmp:
     settings = base/'runtime/settings.json'
     config = json.loads(settings.read_text())
     assert config['cameras'] == []
-    config.update(panel_port=PANEL_PORT, video_port=VIDEO_PORT)
+    config.update(panel_port=PANEL_PORT, video_port=VIDEO_PORT, auto_discovery=False, auto_rebind=False)
     settings.write_text(json.dumps(config))
     try:
         subprocess.run([launcher, '--serve-only'], env=env, check=True, timeout=20)

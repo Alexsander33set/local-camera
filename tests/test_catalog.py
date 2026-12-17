@@ -32,6 +32,35 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('streams: {}', build_go2rtc(empty(), self.path.parent))
         self.assertNotIn(config()['password'], json.dumps(public(migrated)))
 
+    def test_first_install_waits_for_a_camera_and_remembers_the_selected_network(self):
+        write(self.path, empty())
+        self.manager = Manager(self.path, apply=lambda: None)
+        networks = [{'name':'eth0','network':'192.168.50.0/24'}, {'name':'test0','network':'192.168.51.0/24'}]
+        with patch('discovery.interfaces', return_value=networks), patch('discovery.discover') as discover:
+            view = self.manager.view()
+            self.assertTrue(view['auto_discovery'] and view['auto_rebind'])
+            self.assertEqual(view['discovery_interface'], '')
+            self.manager.automatic_scan()
+            discover.assert_not_called()
+            discover.return_value = [dict(host='192.168.51.20',identity='',yoosee_id='123',rtsp_port=554)]
+            with patch('discovery.reachable_macs', return_value={'192.168.51.20':'02:01:02:03:04:05'}):
+                found = self.manager.scan('test0')['discovered'][0]
+            self.change('save', camera={'name':'Front','username':'admin','password':'fixture'},
+                        discovery_id=found['discovery_id'], confirm_credentials=True)
+            stored = read(self.path)
+            self.assertEqual(stored['discovery_interface'], 'test0')
+            self.assertEqual(stored['cameras'][0]['mac'], '02:01:02:03:04:05')
+
+    def test_automatic_network_selection_requires_a_unique_matching_subnet(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True)
+        networks = [{'name':'eth0','network':'192.168.50.0/24'}, {'name':'vpn','network':'10.0.0.0/24'}]
+        self.assertEqual(self.manager.discovery_interface(networks), 'eth0')
+        networks.append({'name':'wifi','network':'192.168.50.0/24'})
+        self.assertEqual(self.manager.discovery_interface(networks), '')
+        with patch('discovery.interfaces', return_value=networks), patch.object(self.manager,'scan') as scan:
+            self.manager.automatic_scan()
+            scan.assert_not_called()
+
     def test_multiple_cameras_have_separate_sources_and_credentials(self):
         second = {k: v for k, v in self.manager.config['cameras'][0].items() if k not in ('id', 'identity', 'yoosee_id')}
         second.update(host='192.168.50.21', name='Fundos', password='second-only')
@@ -62,6 +91,92 @@ class CatalogTests(unittest.TestCase):
     def scan(self, results):
         self.manager.scan_time = 0
         with patch('discovery.discover', return_value=results): return self.manager.scan('test0')
+
+    def automatic(self, results, macs, interface='test0', automatic=True):
+        self.manager.scan_time = 0
+        with patch('discovery.discover', return_value=results), patch('discovery.reachable_macs', return_value=macs):
+            return self.manager.scan(interface, automatic=automatic)
+
+    def test_learn_mac_only_at_known_address_then_follow_id_and_mac_after_restart(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
+        original = self.manager.config['cameras'][0]
+        original.update(yoosee_id='123', identity=EPR)
+        old, new, mac = original['host'], '192.168.50.99', '02:01:02:03:04:05'
+        found = dict(host=new, identity='', yoosee_id='123', rtsp_port=554)
+        self.automatic([found], {new:mac})
+        self.assertNotIn('mac', original)
+        view = self.automatic([{**found, 'host':old}], {old:mac})
+        self.assertNotIn(mac, json.dumps(view))
+        self.assertEqual(read(self.path)['cameras'][0]['mac'], mac)
+        self.manager = Manager(self.path, apply=lambda: None)
+        view = self.automatic([found], {new:mac})
+        self.assertEqual(view['updated_addresses'], {'camera':new})
+        self.assertEqual(read(self.path)['cameras'][0], {**original, 'mac':mac, 'host':new})
+        self.assertIn(new, (self.path.parent/'go2rtc.yaml').read_text())
+
+    def test_automatic_address_requires_unique_consistent_evidence_and_permission(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
+        old, new, other, mac = config()['host'], '192.168.50.99', '192.168.50.98', '02:01:02:03:04:05'
+        self.manager.config['cameras'][0].update(yoosee_id='123', identity=EPR, mac=mac)
+        found = dict(host=new, identity='', yoosee_id='123', rtsp_port=554)
+        for results, macs, options in [
+            ([found], {}, {}), ([found], {new:'02:01:02:03:04:06'}, {}),
+            ([found], {new:mac, other:mac}, {}), ([found, {**found,'host':other}], {new:mac}, {}),
+            ([{**found,'yoosee_id':'456'}], {new:mac}, {}), ([{**found,'identity':'different'}], {new:mac}, {}),
+            ([{**found,'rtsp_port':8554}], {new:mac}, {}), ([found], {new:mac}, {'interface':'test1'}),
+            ([found], {new:mac}, {'automatic':False})]:
+            with self.subTest(results=results, macs=macs, options=options):
+                self.automatic(results, macs, **options)
+                self.assertEqual(self.manager.camera('camera')['host'], old)
+        self.manager.config['auto_rebind'] = False
+        self.automatic([found], {new:mac})
+        self.assertEqual(self.manager.revision, 0)
+
+    def test_recover_second_custom_rtsp_port(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
+        first = self.manager.config['cameras'][0]
+        first.update(yoosee_id='123', rtsp_port=8554)
+        second = dict(first, id='back', host='192.168.50.21', yoosee_id='456', rtsp_port=9554, mac='02:01:02:03:04:05')
+        self.manager.config['cameras'].append(second)
+        network = dict(name='test0', address='192.168.50.10', network='192.168.50.0/24')
+        new = '192.168.50.99'
+        found = dict(host=new, identity='', yoosee_id='456', source='yoosee')
+        with patch('discovery.interfaces', return_value=[network]), patch('discovery._discover_onvif', return_value=[]), \
+                patch('yoosee_discovery.discover', return_value=[found]), \
+                patch('discovery.reachable_macs', return_value={new:second['mac']}), \
+                patch('discovery.discover_rtsp', return_value=[]) as sweep, \
+                patch('discovery.probe_rtsp', return_value={'rtsp_port':9554}) as probe:
+            self.manager.scan('test0', automatic=True)
+            self.assertEqual(self.manager.camera('back')['host'], new)
+            self.assertEqual(self.manager.camera('camera')['host'], first['host'])
+            sweep.assert_called_once_with(network, (554,8554))
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args[:3], (new, network['address'], (9554,)))
+
+            # An unrelated service on 554 cannot substitute for the configured port.
+            found['host'] = '192.168.50.98'
+            sweep.return_value = [dict(host=found['host'], identity='', source='rtsp', rtsp_port=554)]
+            probe.return_value = None
+            self.manager.scan_time = 0
+            with patch('discovery.reachable_macs', return_value={found['host']:second['mac']}):
+                self.manager.scan('test0', automatic=True)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(self.manager.camera('back')['host'], new)
+
+    def test_two_cameras_can_swap_ips_only_when_both_are_identified(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
+        first = self.manager.config['cameras'][0]
+        first.update(yoosee_id='123', mac='02:01:02:03:04:05')
+        second = dict(first, id='back', host='192.168.50.21', yoosee_id='456', mac='02:01:02:03:04:06', password='other')
+        self.manager.config['cameras'].append(second)
+        hosts = [second['host'], first['host']]
+        results = [dict(host=host, yoosee_id=c['yoosee_id'], identity='', rtsp_port=554) for c,host in zip([first,second],hosts)]
+        macs = {hosts[0]:first['mac'], hosts[1]:second['mac']}
+        self.automatic(results[:1], macs)
+        self.assertEqual(self.manager.revision, 0)
+        self.automatic(results, macs)
+        self.assertEqual(self.manager.revision, 1)
+        self.assertEqual(read(self.path)['cameras'], [{**first,'host':hosts[0]}, {**second,'host':hosts[1]}])
 
     def test_discovery_never_moves_credentials_without_confirmation(self):
         self.manager.config['cameras'][0]['identity'] = EPR
@@ -118,7 +233,7 @@ class CatalogTests(unittest.TestCase):
             with patch.object(self.manager,'scan') as scan:
                 self.manager.automatic_scan();scan.assert_not_called()
         with patch('manager.time.monotonic',return_value=1100),patch.object(self.manager,'scan') as scan:
-            self.manager.automatic_scan();scan.assert_called_once_with('test0')
+            self.manager.automatic_scan();scan.assert_called_once_with('test0', automatic=True)
             self.manager.automatic_scan();scan.assert_called_once()
 
     def test_stale_revision_and_unknown_identity_rejected(self):

@@ -29,6 +29,18 @@ class InstallationTests(unittest.TestCase):
     def install(self, **options):
         return install.install(config(), self.target, self.binary, **options)
 
+    def test_new_install_enables_recovery_and_reinstall_preserves_opt_out(self):
+        args = ['install.py','--install-dir',str(self.target),'--go2rtc',str(self.binary),'--no-desktop']
+        with patch('sys.argv', args):
+            install.main()
+            path = self.target/'settings.json'
+            fresh = json.loads(path.read_text())
+            self.assertTrue(fresh['auto_discovery'] and fresh['auto_rebind'])
+            fresh.update(auto_discovery=False, auto_rebind=False)
+            path.write_text(json.dumps(fresh))
+            install.main()
+            self.assertEqual(json.loads(path.read_text()), fresh)
+
     def test_refuses_unrelated_destination_and_symlink(self):
         self.target.mkdir(); (self.target/'valuable').write_text('keep')
         with self.assertRaises(ValueError): self.install()

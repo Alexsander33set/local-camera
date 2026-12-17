@@ -103,7 +103,47 @@ async function spotlight(action) {
 $('#spotlight-refresh').addEventListener('click', () => spotlight('status'));
 $('#spotlight-toggle').addEventListener('click', () => spotlight('set'));
 
-let connectionTimer = null;
+let connectionTimer = null, recoveryActive = false, suggestedAddress = null;
+const searchedCameras = new Set();
+function renderRecovery() {
+  suggestedAddress = null;
+  let hint = '', action = 'Atualizar endereço';
+  if (recoveryActive && camera() && catalog.auto_discovery) {
+    const candidates = catalog.discovered.filter(found => !found.ambiguous && !identityConflict(camera(), found)
+      && !catalog.cameras.some(c => c.host === found.host) && found.matches.every(id => id === selected));
+    const matches = candidates.filter(found => found.matches.includes(selected));
+    const atSavedIP = catalog.discovered.some(found => found.host === camera().host && found.matches.includes(selected));
+    if (!atSavedIP && (matches.length === 1 || candidates.length === 1)) {
+      suggestedAddress = matches[0] || candidates[0];
+      const current = camera();
+      hint = `Trocar o IP de ${current.name} de ${current.host} para ${suggestedAddress.host} e usar a senha salva?`;
+      if (!matches.length) hint += ' Identidade não confirmada.';
+      if (current.yoosee_id && !suggestedAddress.yoosee_id) hint += ' O vínculo Yoosee será removido.';
+      if (current.identity && !suggestedAddress.identity) hint += ' O vínculo ONVIF será removido.';
+      action = 'Outras opções';
+    } else if (!atSavedIP && candidates.length > 1) {
+      hint = 'Encontramos mais de uma câmera. Escolha o endereço que pertence à sua.';
+      action = 'Ver endereços';
+    } else if (scanBusy) hint = 'Buscando câmeras na rede sem enviar senhas…';
+  }
+  $('#change-notice').hidden = !!hint || !$('#change-notice').textContent;
+  $('#connection-detail').hidden = !!hint;
+  $('#connection-suggestion').textContent = hint;
+  const accept = $('#accept-address');
+  accept.hidden = !suggestedAddress;
+  accept.disabled = !suggestedAddress || settingsBusy || scanBusy;
+  accept.textContent = suggestedAddress ? `Usar IP ${suggestedAddress.host}` : '';
+  $('#connection-rebind').classList.toggle('primary', action === 'Ver endereços');
+  $('#connection-rebind').textContent = action;
+}
+function recoverAddress() {
+  if (page() !== 'home' || !camera() || !catalog.auto_discovery) return;
+  recoveryActive = true;
+  renderRecovery();
+  if (searchedCameras.has(selected) || scanBusy || !catalog.discovery_interface) return;
+  searchedCameras.add(selected);
+  if (!suggestedAddress || catalog.auto_rebind) void scan(catalog.discovery_interface);
+}
 function videoStatus(text, state) {
   $('#video-status').dataset.state = state;
   message('#video-status', text);
@@ -111,6 +151,7 @@ function videoStatus(text, state) {
 function connection(title, detail, severity='warning') {
   $('#connection-title').textContent = title;
   $('#connection-detail').textContent = detail;
+  $('#connection-detail').hidden = false;
   $('#connection-alert').dataset.severity = severity;
   $('#connection-alert').hidden = page() !== 'home' || !camera();
 }
@@ -127,6 +168,10 @@ function videoFailure(code) {
   clearTimeout(connectionTimer);
   videoStatus('Vídeo indisponível', 'error');
   connection(...(typeof code === 'string' && Object.hasOwn(messages, code) ? messages[code] : messages.unknown), 'error');
+  if (['authentication','path','codec'].includes(code)) {
+    recoveryActive = false;
+    renderRecovery();
+  } else recoverAddress();
 }
 $('#diagnose').addEventListener('click', async event => {
   if (!camera()) return;
@@ -138,9 +183,23 @@ $('#diagnose').addEventListener('click', async event => {
   } catch { connection('Não foi possível verificar','O painel não respondeu. Abra novamente pelo atalho.','error'); }
   finally { el.disabled = false; }
 });
-$('#connection-rebind').addEventListener('click', () => { if (camera()) startRebind(camera()); });
+$('#accept-address').addEventListener('click', event => {
+  if (!suggestedAddress || event.currentTarget.disabled || page() !== 'home') return;
+  const {host, discovery_id} = suggestedAddress;
+  mutation(event.currentTarget, () => command('rebind', {id:selected, revision:catalog.revision, discovery_id, host, confirm_credentials:true}));
+});
+$('#connection-rebind').addEventListener('click', () => {
+  if (!camera()) return;
+  startRebind(camera(), suggestedAddress?.matches.includes(selected) ? suggestedAddress : null);
+  if (rebind?.discovery_id) {
+    $('#rebind-review-title').focus({preventScroll:true});
+    $('#rebind-review').scrollIntoView({block:'center'});
+  }
+});
 function reloadVideo() {
   const current = camera();
+  recoveryActive = false;
+  renderRecovery();
   clearTimeout(connectionTimer);
   if (page() !== 'home' || !current) { if (streamCamera) diagnosticEvent('player_stop'); streamCamera = ''; $('#video').src = 'about:blank'; return; }
   streamCamera = current.id;
@@ -150,6 +209,7 @@ function reloadVideo() {
   connectionTimer = setTimeout(() => {
     videoStatus('Sem vídeo', 'error');
     connection('Ainda sem vídeo', 'Não houve confirmação de reprodução. Verifique a conexão, as credenciais e o endereço da câmera.');
+    recoverAddress();
   }, 15000);
   const source = current.id + ($('#quality').value === 'camera_leve' ? '_leve' : '');
   const mode = $('#playback').value;
@@ -363,6 +423,7 @@ function render(data, reload = false) {
   message('#change-notice', changes ? `${changes === 1 ? 'Possível mudança' : changes + ' possíveis mudanças'} de endereço. Confira em Câmeras.` : videoCandidates ? 'Há dispositivos de vídeo em outros endereços. Confira em Câmeras.' : '');
   if (data.discovery_error) message('#discovery-status', data.discovery_error, true);
   renderRebind();
+  renderRecovery();
   showCamera(reload || previous?.id !== camera()?.id || previous?.host !== camera()?.host);
 }
 function editCamera(id) { navigate('cameras/edit/' + id); }
@@ -389,17 +450,20 @@ function prepareEditor(current, found) {
 }
 async function mutation(buttonEl, task) {
   if (settingsBusy) return;
+  const quick = buttonEl.id === 'accept-address';
   settingsBusy = true; buttonEl.disabled = true;
   message('#settings-status', 'Aplicando configuração…');
   try {
+    const initialize = buttonEl.id === 'save-preferences' && (!catalog.auto_rebind || catalog.discovery_interface !== $('#preference-network').value);
     const result = await task();
     $('#camera-password').value = '';
-    if (result.camera_id) selected = result.camera_id;
-    render(result.catalog, true);
+    if (result.camera_id && !quick) selected = result.camera_id;
+    render(result.catalog, !quick);
     if (result.camera_id && buttonEl.id === 'apply-rebind') { rebind = null; navigate('home'); }
-    else if (result.camera_id) editCamera(result.camera_id);
-    message('#settings-status', result.warning || 'Configuração salva.');
+    else if (result.camera_id && !quick) editCamera(result.camera_id);
+    message('#settings-status', result.warning || (quick ? 'IP atualizado.' : 'Configuração salva.'));
     editRevision = catalog.revision;
+    if (initialize && catalog.auto_rebind) void scan(catalog.discovery_interface);
   } catch (error) { message('#settings-status', error.name === 'TimeoutError' ? 'A operação demorou. Atualize a lista para conferir se foi salva antes de repetir.' : error.message, true); }
   finally { settingsBusy = false; buttonEl.disabled = false; updateRebindControls(); }
 }
@@ -505,19 +569,28 @@ async function scan(network, status) {
   scanBusy = true; $('#discover').disabled = true; updateRebindControls();
   const context = rebind;
   // An explicit new search clears the pending choice and requires consent again.
-  render({...catalog, discovered: []});
-  message(status, 'Buscando câmeras nesta rede, sem enviar senhas…');
+  if (status) {
+    render({...catalog, discovered: []});
+    message(status, 'Buscando câmeras nesta rede, sem enviar senhas…');
+  } else renderRecovery();
   try {
-    const result = await command('discover', {interface: network});
+    const automatic = !status && catalog.auto_rebind;
+    const result = await command('discover', automatic ? {interface: network, automatic:true} : {interface: network});
+    const updates = result.catalog.updated_addresses;
+    if (!status && (result.catalog.revision < catalog.revision || (!updates && !recoveryActive))) return;
     render(result.catalog);
-    if (status !== '#rebind-discovery-status' || context === rebind) message(status, catalog.discovered.length ? `${catalog.discovered.length === 1 ? '1 dispositivo encontrado' : catalog.discovered.length + ' dispositivos encontrados'}. Escolha abaixo o endereço da sua câmera.` : 'Nenhum dispositivo de vídeo encontrado nesta rede. Confira se o computador e a câmera estão na mesma rede, ou informe o IP manualmente.');
+    if (updates?.[selected]) message('#settings-status', result.catalog.discovery_error || `IP de ${camera().name} atualizado para ${updates[selected]}.`, !!result.catalog.discovery_error);
+    if (status && (status !== '#rebind-discovery-status' || context === rebind)) message(status, catalog.discovered.length ? `${catalog.discovered.length === 1 ? '1 dispositivo encontrado' : catalog.discovered.length + ' dispositivos encontrados'}. Escolha abaixo o endereço da sua câmera.` : 'Nenhum dispositivo de vídeo encontrado nesta rede. Confira se o computador e a câmera estão na mesma rede, ou informe o IP manualmente.');
   } catch (error) {
-    if (status !== '#rebind-discovery-status' || context === rebind) message(status, error.message, true);
-  } finally { scanBusy = false; $('#discover').disabled = false; updateRebindControls(); }
+    if (status && (status !== '#rebind-discovery-status' || context === rebind)) message(status, error.message, true);
+  } finally { scanBusy = false; renderRecovery(); $('#discover').disabled = false; updateRebindControls(); }
 }
 $('#discover').addEventListener('click', () => scan($('#network').value, '#discovery-status'));
 $('#rebind-discover').addEventListener('click', () => scan($('#rebind-network').value, '#rebind-discovery-status'));
-$('#save-preferences').addEventListener('click', event => mutation(event.currentTarget, () => command('preferences', {revision: catalog.revision, auto_discovery: $('#auto-discovery').checked, interface: $('#preference-network').value})));
+$('#auto-discovery').addEventListener('change', () => {
+  $('#auto-rebind').disabled = !$('#auto-discovery').checked;
+});
+$('#save-preferences').addEventListener('click', event => mutation(event.currentTarget, () => command('preferences', {revision: catalog.revision, auto_discovery: $('#auto-discovery').checked, auto_rebind: $('#auto-discovery').checked && $('#auto-rebind').checked, interface: $('#preference-network').value})));
 $('#cancel-rebind').addEventListener('click', () => { rebind = null; navigate('cameras'); });
 $('#add-manual').addEventListener('click', () => navigate('cameras/add'));
 $('#cancel-edit').addEventListener('click', () => route());
@@ -573,10 +646,14 @@ window.addEventListener('message', event => {
   if (event.data?.type === 'camera-video-status' && typeof event.data.text === 'string') {
     const text = event.data.text;
     videoStatus(text || 'Em reprodução', !text ? 'live' : text === 'Vídeo pausado' ? 'paused' : 'pending');
+    if (!text || text === 'Vídeo pausado') { recoveryActive = false; renderRecovery(); }
     if (!event.data.text) { clearTimeout(connectionTimer); $('#connection-alert').hidden = true; }
     else if (event.data.text === 'Aguardando vídeo…') {
       clearTimeout(connectionTimer);
-      connectionTimer = setTimeout(() => connection('O vídeo está demorando a continuar', 'A transmissão ficou sem novos quadros. Verifique a conexão ou tente Reconectar vídeo.'), 8000);
+      connectionTimer = setTimeout(() => {
+        connection('O vídeo está demorando a continuar', 'A transmissão ficou sem novos quadros. Verifique a conexão ou tente Reconectar vídeo.');
+        recoverAddress();
+      }, 8000);
     }
     else if (event.data.text === 'Vídeo pausado') { clearTimeout(connectionTimer); connection('Vídeo pausado', 'Use o controle de reprodução no vídeo para continuar.', 'info'); }
   }
@@ -592,6 +669,8 @@ async function refresh() {
     token = (await response.json()).csrf;
     const data = await refresh(); render(data, true); editRevision = data.revision;
     $('#auto-discovery').checked = data.auto_discovery;
+    $('#auto-rebind').checked = !!data.auto_rebind;
+    $('#auto-rebind').disabled = !data.auto_discovery;
     if (!data.cameras.length && page() === 'home') navigate('cameras');
     else route(undefined, {focus:false});
     setInterval(async () => { if (!settingsBusy && !busy) try { render(await refresh()); } catch { message('#change-notice', 'Conexão com o painel perdida. Recarregue a página.'); } }, 30000);

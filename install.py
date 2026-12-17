@@ -192,6 +192,7 @@ def main():
         config['username'] = input('Usuário RTSP [admin]: ').strip() or 'admin'
         config['password'] = getpass.getpass('Senha RTSP/NVR (não será exibida): ')
         config['ptz_enabled'] = input('Habilitar o perfil de movimento Yoosee? [s/N]: ').strip().lower() == 's'
+        config = {**empty(), 'cameras': normalize(config)['cameras']}
     destination = install(config, args.install_dir, args.go2rtc, not args.no_desktop, args.autostart)
     print(f'Instalado em {destination}\nAbra “Câmera local” no menu de aplicativos ou execute:\n{destination / "abrir-camera"}')
 

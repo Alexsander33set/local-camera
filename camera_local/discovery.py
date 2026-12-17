@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import ipaddress
+import json
+import subprocess
 import re
 import select
 import socket
@@ -10,13 +12,23 @@ import time
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
-from catalog import identity
+from catalog import identity, valid_mac
 import yoosee_discovery
 
 D = 'http://schemas.xmlsoap.org/ws/2005/04/discovery'
 A = 'http://schemas.xmlsoap.org/ws/2004/08/addressing'
 S = 'http://www.w3.org/2003/05/soap-envelope'
 PRIVATE = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+def reachable_macs(interface):
+    # Only fresh IPv4 neighbors on the interface used for this discovery.
+    try:
+        output = subprocess.check_output(['ip', '-j', '-4', 'neigh', 'show', 'dev', interface, 'nud', 'reachable'],
+                                         stderr=subprocess.DEVNULL, timeout=2)
+        return {row['dst']: row['lladdr'] for row in json.loads(output) if valid_mac(row.get('lladdr'))}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
 def interfaces():
@@ -136,7 +148,7 @@ def merge_results(results):
     return sorted(by_host.values(), key=lambda d: ipaddress.ip_address(d['host']))[:32]
 
 
-def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,)):
+def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,), recovery_ports=None):
     selected = next((i for i in interfaces() if i['name'] == interface_name), None)
     if selected is None:
         raise ValueError('Rede indisponível. Escolha uma interface local ativa.')
@@ -152,7 +164,23 @@ def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,)):
                 continue
     if include_rtsp:
         results.extend(discover_rtsp(selected, rtsp_ports))
-    return merge_results(results)
+    merged = merge_results(results)
+    if include_rtsp and recovery_ports:
+        # Keep extra ports off the subnet sweep. Only check the matching Yoosee host.
+        deadline = time.monotonic() + 1
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            checks = []
+            for item in merged:
+                port = recovery_ports.get(item.get('yoosee_id'))
+                if not port or item.get('rtsp_port') == port or item.get('duplicate_identity') or item.get('identity_conflict'):
+                    continue
+                check = pool.submit(probe_rtsp, item['host'], selected['address'], (port,), deadline)
+                checks.append((item, check))
+            for item, check in checks:
+                reply = check.result()
+                if reply:
+                    item['rtsp_port'] = reply['rtsp_port']
+    return merged
 
 
 def _discover_onvif(selected, timeout):
