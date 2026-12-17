@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import ipaddress
+import json
+import subprocess
 import re
 import select
 import socket
@@ -10,13 +12,23 @@ import time
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
-from catalog import identity
+from catalog import identity, valid_mac
 import yoosee_discovery
 
 D = 'http://schemas.xmlsoap.org/ws/2005/04/discovery'
 A = 'http://schemas.xmlsoap.org/ws/2004/08/addressing'
 S = 'http://www.w3.org/2003/05/soap-envelope'
 PRIVATE = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+def reachable_macs(interface):
+    # Only fresh IPv4 neighbors on the interface used for this discovery.
+    try:
+        output = subprocess.check_output(['ip', '-j', '-4', 'neigh', 'show', 'dev', interface, 'nud', 'reachable'],
+                                         stderr=subprocess.DEVNULL, timeout=2)
+        return {row['dst']: row['lladdr'] for row in json.loads(output) if valid_mac(row.get('lladdr'))}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
 def interfaces():

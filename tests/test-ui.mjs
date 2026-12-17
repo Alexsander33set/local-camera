@@ -30,6 +30,7 @@ async function setup(cameras = [], fixtures = {}) {
       result = {catalog};
     }
     if(path === '/api/rebind') {
+      if (fixtures.rebind) return fixtures.rebind(body);
       const found = catalog.discovered.find(r=>r.discovery_id===body.discovery_id);
       catalog = {...catalog,revision:catalog.revision+1,cameras:catalog.cameras.map(c=>c.id===body.id?{...c,host:found?.host || body.host,identity:found?.identity || '',yoosee_id:found?.yoosee_id || ''}:c)};
       result = {catalog,camera_id:body.id};
@@ -117,7 +118,7 @@ test('SD pagination uses explicit pages, safe text and clears results on date ch
     t.$('#sd-next').click();await tick();
     assert.equal(t.calls.filter(c=>c.path==='/api/sd-list').at(-1).body.page,1);
     assert.match(t.$('#sd-page').textContent,/2 de 3/);
-    t.$('#sd-date').value='2026-11-13';t.$('#sd-date').dispatchEvent(new t.w.Event('change'));
+    t.$('#sd-date').value='2026-11-13';t.$('#sd-date').dispatchEvent(new t.w.Event('change')); await tick();
     assert.equal(t.$('#sd-results').hidden,true);
     assert.equal(t.$('#sd-next').disabled,true);
   } finally {t.dom.window.close();}
@@ -531,4 +532,126 @@ test('Yoosee identity recovers a changed IP and contradictory identities stay bl
     assert.equal(t.$('#camera-address').textContent,'192.168.50.99');
     assert.match(t.$('#registered').textContent,/Yoosee: 18446744073709551615/);
   } finally {t.dom.window.close();}
+});
+
+const automatic = {auto_discovery:true,discovery_interface:'eth0'};
+function playerMessage(t, data) {
+  t.w.dispatchEvent(new t.w.MessageEvent('message', {origin:'http://127.0.0.1:1984',source:t.$('#video').contentWindow,data}));
+}
+
+test('offline monitor searches once and offers the matching new IP for review', async () => {
+  const t = await setup([{...defaults,yoosee_id:'123'}], {catalog:automatic});
+  try {
+    const fail = code => playerMessage(t,{type:'camera-video-failure',code});
+    fail('authentication');
+    assert.equal(t.calls.some(c=>c.path==='/api/discover'),false);
+    t.setCatalog({discovered:[discovered('192.168.50.99','new',{identity:'',yoosee_id:'123'})]});
+    fail('unreachable'); fail('timeout'); await tick(); fail('timeout');
+    assert.deepEqual(t.calls.filter(c=>c.path==='/api/discover').map(c=>c.body),[{interface:'eth0'}]);
+    assert.match(t.$('#connection-suggestion').textContent,/Entrada.*192\.168\.50\.99/);
+    assert.equal(t.$('#change-notice').hidden,true);
+    t.$('#connection-rebind').click(); await tick();
+    assert.equal(t.$('#rebind-host').value,'192.168.50.99');
+    assert.equal(t.w.document.activeElement,t.$("#rebind-review-title"));
+    assert.equal(t.$('#apply-rebind').disabled,true);
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+  } finally { t.dom.window.close(); }
+});
+
+test('unidentified devices require selection and conflicting or expired results are not suggested', async () => {
+  const t = await setup([{...defaults,identity}], {catalog:automatic});
+  try {
+    t.setCatalog({discovered:[discovered(defaults.host,'same'),discovered('192.168.50.90','conflict',{identity:'other'}),
+      discovered('192.168.50.91','duplicate',{ambiguous:true})]});
+    playerMessage(t,{type:'camera-video-failure',code:'timeout'}); await tick();
+    assert.equal(t.$('#connection-suggestion').textContent,'');
+    t.setCatalog({discovered:[discovered('192.168.50.99','new')]}); await t.poll();
+    assert.match(t.$('#connection-suggestion').textContent,/192\.168\.50\.99/);
+    t.setCatalog({discovered:[discovered('192.168.50.98','rtsp',{identity:'',matches:[],source:'rtsp'})]}); await t.poll();
+    assert.equal(t.$('#accept-address').textContent,'Usar IP 192.168.50.98');
+    assert.match(t.$('#connection-suggestion').textContent,/Identidade não confirmada.*ONVIF será removido/);
+    assert.equal(t.$('#connection-rebind').textContent,'Outras opções');
+    t.$('#connection-rebind').click();
+    assert.equal(t.$('#rebind-host').value,'');
+  } finally { t.dom.window.close(); }
+});
+
+test('late discovery cannot reopen the alert after playback or a camera switch', async () => {
+  for (const switchCamera of [true,false]) {
+    let finish;
+    const t = await setup([defaults,{...defaults,id:'other',host:'192.168.50.21'}],{catalog:automatic,
+      discover:(_,catalog)=>new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({catalog:{...catalog,discovered:[discovered('192.168.50.99','new')]}})});})});
+    try {
+      playerMessage(t,{type:'camera-video-failure',code:'timeout'});
+      if (switchCamera) choose(t,'#camera-select','other');
+      else playerMessage(t,{type:'camera-video-status',text:''});
+      finish(); await tick();
+      assert.equal(t.$('#connection-alert').hidden,true);
+      assert.equal(t.$('#connection-suggestion').textContent,'');
+    } finally { t.dom.window.close(); }
+  }
+});
+
+test('an offline camera respects disabled automatic discovery even with a saved network', async () => {
+  const t = await setup([defaults], {catalog:{discovery_interface:'eth0'}});
+  try {
+    playerMessage(t,{type:'camera-video-failure',code:'unreachable'}); await tick();
+    assert.equal(t.calls.some(c=>c.path==='/api/discover'),false);
+    assert.equal(t.$('#connection-rebind').textContent,'Atualizar endereço');
+  } finally { t.dom.window.close(); }
+});
+
+test('one click authorizes the displayed IP and reloads the monitor without navigating', async () => {
+  for (const known of [false,true]) {
+    const found = discovered('192.168.50.99','new',{identity:'',yoosee_id:'12345',matches:known?['camera']:[]});
+    const t = await setup([{...defaults,yoosee_id:known?'12345':''}],{catalog:automatic,url:'http://127.0.0.1:1985/#home'});
+    try {
+      t.setCatalog({discovered:[found]});
+      const previous = t.$('#video').src;
+      playerMessage(t,{type:'camera-video-failure',code:'unreachable'}); await tick();
+      assert.match(t.$('#connection-suggestion').textContent,/Entrada.*192\.168\.50\.99/);
+      assert.doesNotMatch(t.$('#connection-suggestion').textContent,/12345|Confira o ID/);
+      assert.equal(t.$('#accept-address').hidden,false);
+      assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+      t.$('#accept-address').click(); t.$('#accept-address').click(); await tick();
+      assert.deepEqual(t.calls.filter(c=>c.path==='/api/rebind').map(c=>c.body),
+        [{id:'camera',revision:0,host:found.host,discovery_id:'new',confirm_credentials:true}]);
+      assert.equal(t.w.location.hash,'#home');
+      assert.equal(t.$('#camera-address').textContent,found.host);
+      assert.notEqual(t.$('#video').src,previous);
+      assert.equal(t.$('#connection-alert').hidden,true);
+    } finally { t.dom.window.close(); }
+  }
+});
+
+test('multiple unknown cameras require selection and expired suggestions cannot change the saved IP', async () => {
+  const t = await setup([defaults],{catalog:automatic,rebind:async()=>({ok:false,json:async()=>({error:'Resultado expirado.'})})});
+  try {
+    const first = discovered('192.168.50.98','a',{matches:[]});
+    t.setCatalog({discovered:[first,discovered('192.168.50.99','b',{matches:[]})]});
+    playerMessage(t,{type:'camera-video-failure',code:'timeout'}); await tick();
+    assert.equal(t.$('#accept-address').hidden,true);
+    assert.equal(t.$('#connection-rebind').textContent,'Ver endereços');
+    t.setCatalog({discovered:[first]}); await t.poll();
+    t.$('#accept-address').click(); await tick();
+    assert.match(t.$('#settings-status').textContent,/expirado/);
+    assert.equal(t.$('#camera-address').textContent,defaults.host);
+    assert.equal(t.$('#connection-rebind').disabled,false);
+  } finally { t.dom.window.close(); }
+});
+
+test('automatic address changes reload the monitor without a confirmation request', async () => {
+  const t = await setup([defaults], {catalog:{...automatic,auto_rebind:true},discover:async (body,catalog)=>({
+    ok:true,json:async()=>({catalog:{...catalog,revision:1,cameras:[{...defaults,host:'192.168.50.99'}],updated_addresses:{camera:'192.168.50.99'}}})
+  })});
+  try {
+    assert.equal(t.$('#auto-rebind').checked,true);
+    const previous = t.$('#video').src;
+    playerMessage(t,{type:'camera-video-failure',code:'unreachable'}); await tick();
+    assert.deepEqual(t.calls.find(c=>c.path==='/api/discover').body,{interface:'eth0',automatic:true});
+    assert.equal(t.calls.some(c=>c.path==='/api/rebind'),false);
+    assert.equal(t.$('#camera-address').textContent,'192.168.50.99');
+    assert.notEqual(t.$('#video').src,previous);
+    assert.equal(t.$('#connection-alert').hidden,true);
+  } finally { t.dom.window.close(); }
 });

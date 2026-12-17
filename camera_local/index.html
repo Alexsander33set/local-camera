@@ -34,8 +34,10 @@
    <div><h2>Busca automática</h2><p class="hint">Detecta possíveis mudanças no endereço das câmeras.</p></div>
    <div class="preference-content">
     <label for="preference-network">Rede para a busca automática</label><select id="preference-network"></select>
-    <label class="check"><input id="auto-discovery" type="checkbox">Avisar sobre possíveis mudanças de endereço</label>
-    <p class="hint">Busca quando o vídeo para de avançar, com intervalo mínimo de cinco minutos. A troca de IP exige confirmação.</p>
+    <label class="check"><input id="auto-discovery" type="checkbox">Buscar câmeras quando o vídeo falhar</label>
+    <p class="hint">Busca quando o vídeo não inicia. Em segundo plano, busca a cada cinco minutos enquanto o vídeo não avança.</p>
+    <label class="check"><input id="auto-rebind" type="checkbox" aria-describedby="auto-rebind-hint">Atualizar o IP quando o ID Yoosee e o MAC coincidirem</label>
+    <p id="auto-rebind-hint" class="hint">O app usará a senha salva no novo IP sem pedir confirmação. Ative apenas em redes de confiança.</p>
     <button id="save-preferences" class="primary" type="button">Salvar preferência de busca</button>
    </div>
   </section>
@@ -118,7 +120,7 @@
      <details class="rebind-technical"><summary>Como o aparelho foi identificado</summary><p id="rebind-identity-hint" class="hint"></p></details>
     </section>
     <section id="rebind-review" class="rebind-section" hidden aria-labelledby="rebind-review-title">
-     <h3 id="rebind-review-title">Conferir a alteração</h3>
+     <h3 id="rebind-review-title" tabindex="-1">Conferir a alteração</h3>
      <dl class="rebind-summary"><div><dt>Endereço salvo</dt><dd id="rebind-old-host"></dd></div><div><dt>Novo endereço</dt><dd id="rebind-new-host"></dd></div></dl>
      <p class="hint">O nome da câmera e a senha salva serão mantidos. O vídeo e os controles usarão o novo endereço.</p>
      <label class="check"><input id="rebind-confirm" type="checkbox"><span id="rebind-consent-text">Reconheço o aparelho e autorizo usar a senha salva neste endereço.</span></label>
@@ -140,6 +142,14 @@
    <h2 id="viewer-title">Vídeo ao vivo</h2>
    <p id="video-status" class="feed-status" data-state="pending" role="status" aria-live="polite"></p>
   </header>
+  <section id="connection-alert" class="connection-alert" role="status" aria-live="polite" hidden aria-labelledby="connection-title">
+   <div><h3 id="connection-title">Conectando à câmera</h3><p id="connection-detail"></p><p id="connection-suggestion"></p></div>
+   <div class="alert-actions">
+    <button id="accept-address" type="button" class="primary" aria-describedby="connection-suggestion" hidden></button>
+    <button id="connection-rebind" type="button">Atualizar endereço</button>
+    <button id="diagnose" type="button">Verificar conexão</button>
+   </div>
+  </section>
   <div class="video"><iframe id="video" title="Transmissão ao vivo da câmera" src="about:blank" allow="autoplay; fullscreen" allowfullscreen></iframe></div>
   <div class="video-actions">
    <button id="live" type="button" class="primary"><svg class="button-icon" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 5 6-5 6m7-12 5 6-5 6m7-12v12"/></svg>Ir ao vivo</button>
@@ -154,10 +164,6 @@
     </div>
    </div>
   </div>
-  <section id="connection-alert" class="connection-alert" role="status" aria-live="polite" hidden aria-labelledby="connection-title">
-   <div><h3 id="connection-title">Conectando à câmera</h3><p id="connection-detail"></p></div>
-   <div class="alert-actions"><button id="diagnose" type="button">Verificar conexão</button><button id="connection-rebind" type="button">Atualizar endereço</button></div>
-  </section>
  </section>
  <aside class="controls" aria-labelledby="controls-title">
   <div id="monitor-camera-slot"></div>
