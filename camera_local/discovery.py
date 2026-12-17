@@ -148,7 +148,7 @@ def merge_results(results):
     return sorted(by_host.values(), key=lambda d: ipaddress.ip_address(d['host']))[:32]
 
 
-def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,)):
+def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,), recovery_ports=None):
     selected = next((i for i in interfaces() if i['name'] == interface_name), None)
     if selected is None:
         raise ValueError('Rede indisponível. Escolha uma interface local ativa.')
@@ -164,7 +164,23 @@ def discover(interface_name, timeout=4, include_rtsp=True, rtsp_ports=(554,)):
                 continue
     if include_rtsp:
         results.extend(discover_rtsp(selected, rtsp_ports))
-    return merge_results(results)
+    merged = merge_results(results)
+    if include_rtsp and recovery_ports:
+        # Keep extra ports off the subnet sweep. Only check the matching Yoosee host.
+        deadline = time.monotonic() + 1
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            checks = []
+            for item in merged:
+                port = recovery_ports.get(item.get('yoosee_id'))
+                if not port or item.get('rtsp_port') == port or item.get('duplicate_identity') or item.get('identity_conflict'):
+                    continue
+                check = pool.submit(probe_rtsp, item['host'], selected['address'], (port,), deadline)
+                checks.append((item, check))
+            for item, check in checks:
+                reply = check.result()
+                if reply:
+                    item['rtsp_port'] = reply['rtsp_port']
+    return merged
 
 
 def _discover_onvif(selected, timeout):

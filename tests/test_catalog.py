@@ -132,6 +132,37 @@ class CatalogTests(unittest.TestCase):
         self.automatic([found], {new:mac})
         self.assertEqual(self.manager.revision, 0)
 
+    def test_recover_second_custom_rtsp_port(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
+        first = self.manager.config['cameras'][0]
+        first.update(yoosee_id='123', rtsp_port=8554)
+        second = dict(first, id='back', host='192.168.50.21', yoosee_id='456', rtsp_port=9554, mac='02:01:02:03:04:05')
+        self.manager.config['cameras'].append(second)
+        network = dict(name='test0', address='192.168.50.10', network='192.168.50.0/24')
+        new = '192.168.50.99'
+        found = dict(host=new, identity='', yoosee_id='456', source='yoosee')
+        with patch('discovery.interfaces', return_value=[network]), patch('discovery._discover_onvif', return_value=[]), \
+                patch('yoosee_discovery.discover', return_value=[found]), \
+                patch('discovery.reachable_macs', return_value={new:second['mac']}), \
+                patch('discovery.discover_rtsp', return_value=[]) as sweep, \
+                patch('discovery.probe_rtsp', return_value={'rtsp_port':9554}) as probe:
+            self.manager.scan('test0', automatic=True)
+            self.assertEqual(self.manager.camera('back')['host'], new)
+            self.assertEqual(self.manager.camera('camera')['host'], first['host'])
+            sweep.assert_called_once_with(network, (554,8554))
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.args[:3], (new, network['address'], (9554,)))
+
+            # An unrelated service on 554 cannot substitute for the configured port.
+            found['host'] = '192.168.50.98'
+            sweep.return_value = [dict(host=found['host'], identity='', source='rtsp', rtsp_port=554)]
+            probe.return_value = None
+            self.manager.scan_time = 0
+            with patch('discovery.reachable_macs', return_value={found['host']:second['mac']}):
+                self.manager.scan('test0', automatic=True)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(self.manager.camera('back')['host'], new)
+
     def test_two_cameras_can_swap_ips_only_when_both_are_identified(self):
         self.manager.config.update(auto_discovery=True, auto_rebind=True, discovery_interface='test0')
         first = self.manager.config['cameras'][0]

@@ -328,10 +328,14 @@ class Manager:
                 revision = self.revision
                 previous = dict(self.results)
                 ports = tuple(dict.fromkeys([554] + [c['rtsp_port'] for c in self.config['cameras']]))[:2]
+                recovery_ports = {}
+                if automatic and self.config['auto_discovery'] and self.config['auto_rebind']:
+                    recovery_ports = {c['yoosee_id']: c['rtsp_port'] for c in self.config['cameras'] if c['yoosee_id']}
             started = time.monotonic()
             self.observe('discovery_start', rtsp=include_rtsp)
             try:
-                results = discovery.discover(interface, include_rtsp=include_rtsp, rtsp_ports=ports)
+                results = discovery.discover(interface, include_rtsp=include_rtsp, rtsp_ports=ports,
+                                             recovery_ports=recovery_ports)
             except Exception:
                 with self.lock:
                     self.scan_time = time.monotonic()
