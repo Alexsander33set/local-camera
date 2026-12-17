@@ -62,8 +62,6 @@ def normalize(raw):
         raise ValueError('Opção de busca inválida.')
     if not isinstance(result['discovery_interface'], str) or not re.fullmatch(r'[\w.:-]{0,15}', result['discovery_interface']):
         raise ValueError('Interface de rede inválida.')
-    if result['auto_discovery'] and not result['discovery_interface']:
-        raise ValueError('Escolha a rede para a busca automática.')
     if not isinstance(raw['cameras'], list) or len(raw['cameras']) > MAX_CAMERAS:
         raise ValueError('São permitidas até 16 câmeras.')
     ids, identities, yoosee_ids, addresses, streams = set(), set(), set(), set(), set()
@@ -101,7 +99,7 @@ def normalize(raw):
 
 
 def empty():
-    return normalize({'version': 2, 'cameras': []})
+    return normalize({'version': 3, 'cameras': [], 'auto_discovery': True, 'auto_rebind': True})
 
 
 def public(config):

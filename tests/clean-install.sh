@@ -25,5 +25,6 @@ cat /tmp/preflight.log
 sh "$source_dir/install.sh" --install-deps --help
 command -v ffmpeg
 command -v ffprobe
+command -v ip
 python3 -m unittest discover -s tests -v
 python3 tests/smoke-install.py --source "$source_dir" ${offline:+"$offline"}

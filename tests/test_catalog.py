@@ -32,6 +32,35 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('streams: {}', build_go2rtc(empty(), self.path.parent))
         self.assertNotIn(config()['password'], json.dumps(public(migrated)))
 
+    def test_first_install_waits_for_a_camera_and_remembers_the_selected_network(self):
+        write(self.path, empty())
+        self.manager = Manager(self.path, apply=lambda: None)
+        networks = [{'name':'eth0','network':'192.168.50.0/24'}, {'name':'test0','network':'192.168.51.0/24'}]
+        with patch('discovery.interfaces', return_value=networks), patch('discovery.discover') as discover:
+            view = self.manager.view()
+            self.assertTrue(view['auto_discovery'] and view['auto_rebind'])
+            self.assertEqual(view['discovery_interface'], '')
+            self.manager.automatic_scan()
+            discover.assert_not_called()
+            discover.return_value = [dict(host='192.168.51.20',identity='',yoosee_id='123',rtsp_port=554)]
+            with patch('discovery.reachable_macs', return_value={'192.168.51.20':'02:01:02:03:04:05'}):
+                found = self.manager.scan('test0')['discovered'][0]
+            self.change('save', camera={'name':'Front','username':'admin','password':'fixture'},
+                        discovery_id=found['discovery_id'], confirm_credentials=True)
+            stored = read(self.path)
+            self.assertEqual(stored['discovery_interface'], 'test0')
+            self.assertEqual(stored['cameras'][0]['mac'], '02:01:02:03:04:05')
+
+    def test_automatic_network_selection_requires_a_unique_matching_subnet(self):
+        self.manager.config.update(auto_discovery=True, auto_rebind=True)
+        networks = [{'name':'eth0','network':'192.168.50.0/24'}, {'name':'vpn','network':'10.0.0.0/24'}]
+        self.assertEqual(self.manager.discovery_interface(networks), 'eth0')
+        networks.append({'name':'wifi','network':'192.168.50.0/24'})
+        self.assertEqual(self.manager.discovery_interface(networks), '')
+        with patch('discovery.interfaces', return_value=networks), patch.object(self.manager,'scan') as scan:
+            self.manager.automatic_scan()
+            scan.assert_not_called()
+
     def test_multiple_cameras_have_separate_sources_and_credentials(self):
         second = {k: v for k, v in self.manager.config['cameras'][0].items() if k not in ('id', 'identity', 'yoosee_id')}
         second.update(host='192.168.50.21', name='Fundos', password='second-only')

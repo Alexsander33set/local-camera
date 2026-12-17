@@ -1,5 +1,6 @@
 """Catalog mutations, explicit rebinding and discovery suggestions."""
 import copy
+import ipaddress
 from pathlib import Path
 import secrets
 import subprocess
@@ -34,6 +35,7 @@ class Manager:
         self.results = {}
         self.scan_time = 0
         self.scan_macs = {}
+        self.scan_interface = ''
         self.scan_error = ''
         self.apply = apply or self.restart_video
         self.observer = observer or (lambda event, data: None)
@@ -57,10 +59,18 @@ class Manager:
             else:
                 self.playback_progress[camera_id] = (point, previous[1] if previous else 0)
 
+    def discovery_interface(self, networks):
+        if self.config['discovery_interface']:
+            return self.config['discovery_interface']
+        hosts = [ipaddress.ip_address(c['host']) for c in self.config['cameras']]
+        choices = [n['name'] for n in networks if not hosts or any(
+            host in ipaddress.ip_network(n['network']) for host in hosts)]
+        return choices[0] if len(choices) == 1 else ''
+
     def automatic_scan(self):
         with self.lock:
             now = time.monotonic()
-            if not self.config['auto_discovery']:
+            if not self.config['auto_discovery'] or not self.config['cameras']:
                 return
             if any(now - last < 90 for point, last in self.playback_progress.values()):
                 self.observe('discovery_skipped', reason='playing')
@@ -68,7 +78,9 @@ class Manager:
             if self.last_auto_scan and now - self.last_auto_scan < 300:
                 self.observe('discovery_skipped', reason='cooldown')
                 return
-            interface = self.config['discovery_interface']
+            interface = self.discovery_interface(discovery.interfaces())
+            if not interface:
+                return
             self.last_auto_scan = now
         self.scan(interface, automatic=True)
 
@@ -82,7 +94,8 @@ class Manager:
                 camera['yoosee_paired'] = camera['spotlight_paired']
                 camera['sd_export_available'] = camera['yoosee_paired'] and export_available
                 camera['talk_available'] = camera['yoosee_paired'] and audio_available()
-            config.update(revision=self.revision, networks=discovery.interfaces(),
+            networks = discovery.interfaces()
+            config.update(revision=self.revision, networks=networks, discovery_interface=self.discovery_interface(networks),
                           discovered=list(self.results.values()) if time.monotonic() - self.scan_time <= 120 else [],
                           discovery_error=self.scan_error)
             return config
@@ -211,6 +224,8 @@ class Manager:
                     camera['ptz_enabled'] = fields.get('ptz_enabled', False)
                     if body.get('discovery_id'):
                         result = self.result(body['discovery_id'])
+                        if config['auto_discovery'] and not config['discovery_interface']:
+                            config['discovery_interface'] = self.scan_interface
                         camera.update(host=result['host'], onvif_port=result.get('onvif_port', camera['onvif_port']),
                                       rtsp_port=result.get('rtsp_port', camera['rtsp_port']), identity=result['identity'],
                                       yoosee_id=result.get('yoosee_id', ''))
@@ -247,6 +262,8 @@ class Manager:
                         if result and 'rtsp_port' in result:
                             camera['rtsp_port'] = result['rtsp_port']
             elif action == 'preferences':
+                if body.get('auto_discovery') and not body.get('interface'):
+                    raise ValueError('Escolha a rede para a busca automática.')
                 config.update(auto_discovery=body.get('auto_discovery'), discovery_interface=body.get('interface'),
                               auto_rebind=body.get('auto_rebind', False))
             else:
@@ -323,6 +340,7 @@ class Manager:
                 raise
             macs = discovery.reachable_macs(interface) if any(r.get('yoosee_id') for r in results) else {}
             with self.lock:
+                self.scan_interface = interface
                 self.scan_macs = {r['host']: macs[r['host']] for r in results if r['host'] in macs
                                   and list(macs.values()).count(macs[r['host']]) == 1}
                 identifiers = {field: [r[field] for r in results if r.get(field)]
@@ -342,7 +360,7 @@ class Manager:
                 self.scan_error = ''
                 self.observe('discovery_end', count=len(results), duration_ms=round((time.monotonic() - started) * 1000))
                 if (automatic and self.revision == revision and self.config['auto_discovery']
-                        and self.config['auto_rebind'] and interface == self.config['discovery_interface']):
+                        and self.config['auto_rebind'] and interface == self.discovery_interface(discovery.interfaces())):
                     return self.reconcile_addresses()
                 return self.view()
         finally:

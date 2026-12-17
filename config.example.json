@@ -3,7 +3,8 @@
   "panel_port": 1985,
   "video_port": 1984,
   "webrtc_port": 8555,
-  "auto_discovery": false,
+  "auto_discovery": true,
+  "auto_rebind": true,
   "discovery_interface": "",
   "cameras": [
     {
