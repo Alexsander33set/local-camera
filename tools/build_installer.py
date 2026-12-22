@@ -14,7 +14,7 @@ from install import ASSETS, go2rtc_binary, read_app_version
 
 PLATFORMS = {'amd64': 'x86_64', 'arm64': 'aarch64'}
 INSTALLER_FILES = (
-    'VERSION', 'LICENSE', 'README.md', 'SECURITY.md', 'THIRD_PARTY.md',
+    'VERSION', 'LICENSE', 'README.md', 'docs/guia.md', 'SECURITY.md', 'THIRD_PARTY.md',
     'install.py', 'install.sh', 'config.example.json', 'runtime-files.json',
 )
 
