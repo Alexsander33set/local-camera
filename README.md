@@ -42,13 +42,13 @@ O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se
 
 ## Instalar
 
-Em Debian 12+, Ubuntu 22.04+ e Zorin 17/18, obtenha o código pelo Git (ou baixe e extraia o ZIP pelo GitHub). Enquanto o repositório for privado, é necessário acesso à sua conta GitHub para baixá-lo.
+Em Debian 12+, Ubuntu 22.04+ e Zorin 17/18, obtenha o código pelo Git (ou baixe e extraia o ZIP pelo GitHub).
 
 ```sh
 # Apenas se ainda não tiver Git; dispensável ao usar o ZIP:
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
-git clone git@github.com:Alexsander33set/local-camera.git camera-local
+git clone https://github.com/Alexsander33set/local-camera.git camera-local
 cd camera-local
 sh install.sh --install-deps
 ```
@@ -202,7 +202,7 @@ python3 install.py --no-desktop
 python3 install.py --go2rtc /caminho/do/binario-oficial
 ```
 
-Os [pacotes de release](https://github.com/Alexsander33set/local-camera/releases) incluem o go2rtc para Linux AMD64 ou ARM64. Confira o `.sha256`, extraia o arquivo e execute `sh install.sh` dentro da pasta. Com as dependências já instaladas, esse caminho funciona offline.
+Quando disponíveis, os [pacotes de release](https://github.com/Alexsander33set/local-camera/releases) incluem o go2rtc para Linux AMD64 ou ARM64. Confira o `.sha256`, extraia o arquivo e execute `sh install.sh` dentro da pasta. Com as dependências já instaladas, esse caminho funciona offline.
 
 Também é possível transferir o checkout ou ZIP e o binário oficial correspondente à arquitetura, usando `--go2rtc`. O instalador verifica o SHA-256 do go2rtc nos dois caminhos e reutiliza um binário já instalado quando ele corresponde ao hash fixado. A atualização mantém o cadastro privado. Use `sh install.sh --version` na distribuição ou `abrir-camera --version` na instalação para conferir a versão do painel.
 

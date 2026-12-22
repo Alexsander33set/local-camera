@@ -24,7 +24,7 @@ A versão e SHA-256 do go2rtc são fixados. Atualizações exigem revisão expl�
 
 ## Relatar problemas
 
-Não publique senhas, tokens, imagens privadas, endereços públicos ou logs sem revisão. Enquanto o projeto for privado, comunique problemas ao mantenedor pelo canal privado do repositório. Antes de publicar o projeto, habilite o recurso de relato privado de vulnerabilidades do GitHub.
+Não publique senhas, tokens, imagens privadas, endereços públicos ou logs sem revisão. Para comunicar uma vulnerabilidade, use a opção **Report a vulnerability** na aba **Security** do GitHub, se disponível. Evite abrir uma issue pública com detalhes sensíveis.
 
 ## Descoberta e múltiplas câmeras
 

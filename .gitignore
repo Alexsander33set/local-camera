@@ -26,3 +26,6 @@ yoosee-pairings.json
 *.pcm
 *.wav
 recordings-cache/
+
+.impeccable/
+docs/yoosee-*-evidence.txt
