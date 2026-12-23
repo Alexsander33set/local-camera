@@ -213,6 +213,9 @@ if __name__ == "__main__":
     def terminate(*_):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, terminate)
+    if os.name == 'nt':
+        from windows_service import on_stop
+        on_stop('controls', server.shutdown)
     try:
         server.serve_forever()
     finally:

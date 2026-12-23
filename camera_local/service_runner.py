@@ -21,7 +21,7 @@ def main():
     logs = SessionLogs(Path(__file__).resolve().parent / 'logs')
     run = secrets.token_hex(8)
     try:
-        cameras = json.loads((Path(__file__).resolve().parent/'settings.json').read_text()).get('cameras', [])
+        cameras = json.loads((Path(__file__).resolve().parent/'settings.json').read_text(encoding='utf-8')).get('cameras', [])
     except (OSError, ValueError):
         cameras = []
     def record(event, **data):
@@ -29,7 +29,8 @@ def main():
             logs.service(name, event, {'run': run, **data})
         except OSError:
             pass  # Diagnostics must not interrupt the stream.
-    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     def stop(signum, frame):
         if child.poll() is None:
             child.terminate()
@@ -41,6 +42,9 @@ def main():
             threading.Thread(target=kill_if_needed, daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if os.name == 'nt' and name == 'video':
+        from windows_service import on_stop
+        on_stop(name, lambda: stop(None, None))
     record('process_start', process_id=child.pid)
     try:
         while True:

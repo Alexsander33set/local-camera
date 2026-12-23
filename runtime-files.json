@@ -1,5 +1,7 @@
 [
   "abrir-camera",
+  "platform_io.py",
+  "windows_service.py",
   "app.js",
   "catalog.py",
   "control_server.py",

@@ -1,6 +1,6 @@
 """Bounded, credential-free ONVIF, Yoosee and RTSP discovery on a selected LAN."""
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
+import os
 import ipaddress
 import json
 import subprocess
@@ -21,7 +21,29 @@ S = 'http://www.w3.org/2003/05/soap-envelope'
 PRIVATE = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
+def windows_rows(command):
+    shell = os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    try:
+        data = subprocess.check_output([shell, '-NoProfile', '-NonInteractive', '-Command',
+            'ConvertTo-Json -Compress -InputObject @(' + command + ')'],
+            stderr=subprocess.DEVNULL, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
+        return json.loads(data)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return []
+
+
 def reachable_macs(interface):
+    if os.name == 'nt':
+        if not re.fullmatch(r'if[0-9]{1,10}', interface):
+            return {}
+        rows = windows_rows('Get-NetNeighbor -AddressFamily IPv4 -State Reachable -InterfaceIndex '
+                            + interface[2:] + ' | Select-Object IPAddress,LinkLayerAddress')
+        result = {}
+        for row in rows:
+            mac = (row.get('LinkLayerAddress') or '').lower().replace('-', ':')
+            if valid_mac(mac):
+                result[row['IPAddress']] = mac
+        return result
     # Only fresh IPv4 neighbors on the interface used for this discovery.
     try:
         output = subprocess.check_output(['ip', '-j', '-4', 'neigh', 'show', 'dev', interface, 'nud', 'reachable'],
@@ -33,6 +55,16 @@ def reachable_macs(interface):
 
 def interfaces():
     result = []
+    if os.name == 'nt':
+        rows = windows_rows('Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | '
+                            'Select-Object InterfaceIndex,IPAddress,PrefixLength')
+        for row in rows:
+            address = row['IPAddress']
+            network = ipaddress.ip_network(f"{address}/{row['PrefixLength']}", strict=False)
+            if any(network.subnet_of(n) for n in PRIVATE):
+                result.append({'name': f"if{row['InterfaceIndex']}", 'address': address, 'network': str(network)})
+        return result
+    import fcntl
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for _, name in socket.if_nameindex():
             try:

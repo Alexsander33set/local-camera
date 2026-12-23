@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import json
-import fcntl
+from platform_io import lock_file, open_private
 import io
 import math
 import os
@@ -98,14 +98,14 @@ class SessionLogs:
         payload = (json.dumps({'timestamp': utc(), **record}, ensure_ascii=False, allow_nan=False) + '\n').encode()
         if len(payload) > min(8192, self.max_bytes):
             return
-        fd = os.open(self.root / '.write.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = open_private(self.root / '.write.lock', os.O_WRONLY | os.O_CREAT)
         with os.fdopen(fd, 'wb') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_file(lock)
             if path.is_symlink():
                 raise OSError('Invalid diagnostic file.')
             if path.exists() and path.stat().st_size + len(payload) > self.max_bytes:
                 os.replace(path, path.with_suffix('.1.jsonl'))
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            fd = open_private(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
             with os.fdopen(fd, 'ab') as stream:
                 stream.write(payload)
             path.chmod(0o600)

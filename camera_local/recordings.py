@@ -2,6 +2,7 @@
 from collections import OrderedDict
 import datetime
 import os
+from platform_io import open_private
 from pathlib import Path
 import re
 import secrets
@@ -277,7 +278,7 @@ class Recordings:
             job = self.get(job_id)
             with job.lock:
                 if job.state != 'ready' or job.cancelled(): raise ValueError('Gravação ainda não disponível.')
-                fd = os.open(job.path, os.O_RDONLY | os.O_NOFOLLOW)
+                fd = open_private(job.path, os.O_RDONLY)
                 stream = os.fdopen(fd, 'rb')
                 size = os.fstat(fd).st_size
                 if not stat.S_ISREG(os.fstat(fd).st_mode) or size != job.total:
