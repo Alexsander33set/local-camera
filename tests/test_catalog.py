@@ -432,3 +432,20 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(merged[0]['yoosee_id'],yoosee['yoosee_id'])
         conflicts = discovery.merge_results([yoosee,{**yoosee,'yoosee_id':'4294967298'},rtsp])
         self.assertTrue(conflicts[0]['identity_conflict'])
+
+
+class WindowsDiscoveryTests(unittest.TestCase):
+    @patch('discovery.os.name', 'nt')
+    @patch('discovery.windows_rows')
+    def test_only_private_ipv4_and_valid_neighbors(self, query):
+        query.return_value = [{'InterfaceIndex': 7, 'IPAddress': address, 'PrefixLength': 24}
+                              for address in ['192.168.50.2', '127.0.0.1', '169.254.1.1', '8.8.8.8']]
+        self.assertEqual(discovery.interfaces(), [
+            {'name':'if7', 'address':'192.168.50.2', 'network':'192.168.50.0/24'}])
+        query.return_value = [{'IPAddress':'192.168.50.3', 'LinkLayerAddress':'02-00-00-AA-BB-CC'},
+                              {'IPAddress':'192.168.50.4', 'LinkLayerAddress':'00-00-00-00-00-00'}]
+        self.assertEqual(discovery.reachable_macs('if7'), {'192.168.50.3':'02:00:00:aa:bb:cc'})
+        self.assertIn('-State Reachable -InterfaceIndex 7 ', query.call_args.args[0])
+        query.reset_mock()
+        self.assertEqual(discovery.reachable_macs('if7;'), {})
+        query.assert_not_called()

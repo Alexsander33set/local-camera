@@ -77,7 +77,7 @@ class SessionLogTests(unittest.TestCase):
 
     def test_service_output_is_classified_without_raw_credentials(self):
         base=Path(self.tmp.name)
-        for name in ('service_runner.py','session_logs.py'):
+        for name in ('service_runner.py','session_logs.py','platform_io.py','windows_service.py'):
             shutil.copy2(ROOT/'camera_local'/name,base/name)
         command=[sys.executable,str(base/'service_runner.py'),'video',sys.executable,'-c',
                  "print('WRN timeout rtsp://user:fixture-secret@192.168.50.20/onvif1',flush=True)"]

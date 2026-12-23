@@ -30,12 +30,26 @@ launcher = [app/'python.exe', app/'abrir-camera']
 assert not (app/'settings.json').exists()
 run(app/'python.exe', '-c', '''
 from yoosee_audio import AmrEncoder
-from sd_export import export_tools
+from sd_export import export_tools, encode_range, probe
+from platform_io import open_private
+from discovery import windows_rows
+import os
 from session_logs import SessionLogs
 from pathlib import Path
 import subprocess, tempfile
 with tempfile.TemporaryDirectory() as tmp:
     assert SessionLogs(Path(tmp)).start()
+    tools = export_tools()
+    clip = Path(tmp)/'fonte.mp4'
+    output = Path(tmp)/'saida.mp4'
+    subprocess.run([tools[0], '-v','error','-f','lavfi','-i','color=red:s=64x48:r=10',
+                    '-t','2','-c:v','libx264',str(clip)], check=True)
+    encode_range(tools, [(clip,0,1000,0)],output,1000,1000000,lambda:False)
+    assert probe(tools[1],output,lambda:False)[3] == 1
+    with os.fdopen(open_private(output, os.O_RDONLY),'rb') as stream:
+        output.unlink()
+        assert stream.read(8)[4:8] == b'ftyp'
+assert windows_rows('Get-NetIPAddress -AddressFamily IPv4 | Select-Object IPAddress')
 encoder = AmrEncoder()
 assert len(encoder.encode([0]*160)) == 32
 encoder.close()
@@ -43,8 +57,8 @@ for tool in export_tools():
     subprocess.run([tool, '-version'], check=True, stdout=subprocess.DEVNULL)
 ''')
 try:
-    run(*launcher, '--serve-only')
     run(app/'pythonw.exe', app/'abrir-camera', '--serve-only')
+    run(*launcher, '--serve-only')
     token = json.loads(request('api/status'))['csrf']
     assert b'__VIDEO_ORIGIN__' not in request('app.js')
     assert b'VideoRTC' in request('video-rtc-stable.js', port=1984)
