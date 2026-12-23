@@ -71,6 +71,7 @@
    <div class="discovery-search"><select id="network"></select><button id="discover" class="primary" type="button">Buscar câmeras</button></div>
    <p class="hint">Procura câmeras ONVIF, Yoosee e dispositivos com vídeo RTSP/NVR na rede escolhida, sem enviar senhas. Pode levar até 12 segundos.</p>
 
+   <button type="button" class="quiet retry-networks" aria-controls="discovery-status" hidden>Listar redes novamente</button>
    <p id="discovery-status" role="status" class="hint"></p><ul id="discoveries" class="results"></ul>
   </section>
   <section id="camera-list-screen" aria-labelledby="registered-title">
@@ -109,6 +110,7 @@
      <h3 id="rebind-search-title">Buscar na sua rede</h3>
      <label for="rebind-network">Rede deste computador</label><div class="rebind-search"><select id="rebind-network" aria-describedby="rebind-search-hint"></select><button id="rebind-discover" type="button">Buscar câmeras</button></div>
      <p id="rebind-search-hint" class="hint">Procura câmeras ONVIF, Yoosee e vídeo RTSP/NVR, sem enviar suas senhas. Pode levar até 12 segundos.</p>
+     <button type="button" class="quiet retry-networks" aria-controls="rebind-discovery-status" hidden>Listar redes novamente</button>
      <p id="rebind-discovery-status" role="status"></p>
     </section>
     <section class="rebind-section" aria-labelledby="rebind-choices-title">
@@ -146,6 +148,7 @@
    <div><h3 id="connection-title">Conectando à câmera</h3><p id="connection-detail"></p><p id="connection-suggestion"></p></div>
    <div class="alert-actions">
     <button id="accept-address" type="button" class="primary" aria-describedby="connection-suggestion" hidden></button>
+    <button id="use-stable" type="button" class="primary" hidden>Voltar ao Estável</button>
     <button id="connection-rebind" type="button">Atualizar endereço</button>
     <button id="diagnose" type="button">Verificar conexão</button>
    </div>
@@ -158,8 +161,10 @@
     <h3 id="video-settings-title">Configurações de vídeo</h3>
     <div class="video-options">
      <label>Qualidade<select id="quality" aria-describedby="quality-hint"><option value="camera">Principal</option><option value="camera_leve">Leve</option></select></label>
-     <label>Modo de reprodução<select id="playback"><option value="stable">Estável (~2 s de atraso)</option><option value="webrtc">WebRTC (experimental)</option><option value="fast">Original</option></select></label>
+     <label>Modo de reprodução<select id="playback" aria-describedby="mode-hint"><option value="stable">Estável</option><option value="webrtc">WebRTC (experimental)</option><option value="fast">Original</option></select></label>
      <p id="quality-hint" class="hint">O fluxo Leve usa menos banda.</p>
+     <p id="mode-hint" class="hint">Estável mantém uma reserva de vídeo. Original usa MSE com menos reserva e pode travar mais em redes instáveis.</p>
+     <button id="reset-video" class="quiet" type="button">Restaurar Principal e Estável</button>
      <button id="reload" class="quiet" type="button">Reconectar vídeo</button>
     </div>
    </div>

@@ -14,7 +14,7 @@ A visualização requer RTSP habilitado. Cartão SD, movimento, luz e interfone 
 
 ## Windows x64 · Beta
 
-Execute o instalador `CameraLocal-…-Setup-x64.exe` e abra **Câmera local** pelo menu Iniciar. [Instalação e primeiros passos](docs/guia.md#windows-x64).
+[Baixe o instalador para Windows x64](https://github.com/Alexsander33set/local-camera/releases/download/v0.3.0/CameraLocal-0.3.0-Setup-x64.exe) e abra **Câmera local** pelo menu Iniciar. [Instalação e primeiros passos](docs/guia.md#windows-x64).
 
 ## Linux
 

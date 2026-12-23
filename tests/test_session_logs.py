@@ -88,3 +88,20 @@ class SessionLogTests(unittest.TestCase):
         self.assertIn('timeout',text)
         self.assertIn('process_start',text)
         self.assertIn('process_exit',text)
+
+    def test_playback_context_is_bounded_and_scoped_to_attempt(self):
+        from session_logs import classify_error
+        self.assertEqual(classify_error('connectex: forbidden by its access permissions'), 'denied')
+        data = dict(mode='fast', transport='mse', quality='leve', width=640, height=480, first_frame_ms=125)
+        self.assertEqual(metrics(data), data)
+        self.assertEqual(metrics(dict(mode='rtsp://secret', transport='invalid', quality='private',
+                                      width=-1, height=1e9, first_frame_ms=True)), {})
+        session = self.logs.start()
+        for attempt in ('1234567890000', '1234567890001'):
+            self.logs.record(session, 'sample', 'camera', attempt, data, sample=True)
+        with zipfile.ZipFile(io.BytesIO(self.logs.export())) as archive:
+            rows = [json.loads(line) for name in archive.namelist() if name.endswith('.jsonl')
+                    for line in archive.read(name).splitlines()]
+        samples = [row for row in rows if row['event']=='sample']
+        self.assertEqual({row['attempt_id'] for row in samples}, {'1234567890000','1234567890001'})
+        self.assertTrue(all(row['data']==data for row in samples))

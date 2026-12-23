@@ -11,6 +11,7 @@ async function player(query) {
  w.setInterval=callback=>{interval=callback;return 1;};
  class TestRTC extends w.HTMLElement {
   constructor(){super();this.video=w.document.createElement('video');this.wsState=3;this.plays=0;this.connections=0;}
+  onwebrtc(){this.pc=new w.EventTarget();}
   onopen(){return true;}
   ondisconnect(){this.ws=null;}
   onconnect(){this.connections++;return true;}
@@ -88,5 +89,65 @@ test('upstream timeouts are logged as stream failures rather than proof of a cha
   assert.ok(!JSON.stringify(p.messages).includes('fixture-secret'));
   await p.advance(21000);
   assert.equal(p.element.connections,1);
+ }finally{p.w.close();}
+});
+
+test('a denied connection clears preparation until recovery and never exposes raw errors', async()=>{
+ const p=await player('mode=stable&src=camera');
+ try{
+  const label=p.w.document.querySelector('#message');
+  label.textContent='Preparando vídeo…';
+  const listeners={};
+  p.element.ws={addEventListener:(name,fn)=>listeners[name]=fn};
+  p.element.onopen();
+  listeners.message({data:JSON.stringify({type:'error',value:'WinError 10013 private-value'})});
+  p.element.video.dispatchEvent(new p.w.Event('waiting'));
+  assert.equal(label.textContent,'');
+  assert.equal(p.messages.find(m=>m.type==='camera-video-failure').code,'denied');
+  assert.ok(!JSON.stringify(p.messages).includes('private-value'));
+  p.element.video.dispatchEvent(new p.w.Event('playing'));
+  assert.equal(p.messages.findLast(m=>m.type==='camera-video-status').text,'');
+ }finally{p.w.close();}
+});
+
+test('WebRTC startup timeout offers a specific failure in either quality', async()=>{
+ for(const quality of ['principal','leve']){
+  const p=await player('mode=webrtc&quality='+quality);
+  try{
+   await p.advance(13000);
+   assert.ok(p.messages.some(m=>m.type==='camera-video-failure'&&m.code==='webrtc_failed'));
+   assert.equal(p.element.connections,0);
+  }finally{p.w.close();}
+ }
+});
+
+test('each first frame and sample separates playback selection, quality and transport',async()=>{
+ for(const mode of ['stable','fast','webrtc']){
+  const p=await player('mode='+mode+'&quality=leve&attempt=test');
+  try{
+   Object.defineProperties(p.element.video,{videoWidth:{value:640},videoHeight:{value:360}});
+   await p.advance(500);
+   for(let i=0;i<2;i++)p.element.video.dispatchEvent(new p.w.Event('playing'));
+   await p.advance(1000);await p.advance(1000);
+   const frames=p.messages.filter(m=>m.event==='first_frame');
+   assert.equal(frames.length,1);
+   const sample=p.messages.find(m=>m.type==='camera-video-metrics');
+   assert.equal(sample.attempt,'test');
+   for(const data of [frames[0].data,sample.stats]){
+    assert.deepEqual([data.mode,data.quality,data.transport,data.width,data.height,data.first_frame_ms],
+      [mode,'leve',mode==='webrtc'?'webrtc':'mse',640,360,500]);
+   }
+  }finally{p.w.close();}
+ }
+});
+
+test('ICE failure stops the preparation message and offers MSE immediately',async()=>{
+ const p=await player('mode=webrtc&attempt=ice');
+ try{
+  p.element.onwebrtc();
+  p.element.pc.iceConnectionState='failed';
+  p.element.pc.dispatchEvent(new p.w.Event('iceconnectionstatechange'));
+  assert.ok(p.messages.some(m=>m.type==='camera-video-failure'&&m.code==='webrtc_failed'&&m.attempt==='ice'));
+  assert.equal(p.w.document.querySelector('#message').textContent,'');
  }finally{p.w.close();}
 });

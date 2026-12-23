@@ -50,6 +50,8 @@ O diagnóstico exige o mesmo token e validação de origem das demais ações. R
 
 `yoosee-pairings.json` contém identificadores do cliente e material de enquadramento extraído de uma captura autorizada e do SDK verificado. É um arquivo privado (0600), externo à raiz estática, ignorado pelo Git. A API informa apenas se existe vínculo; não retorna seu conteúdo. PCAPs e payloads decodificados também não devem ser versionados ou publicados.
 
+No Windows, se a descoberta direta expirar, o aplicativo pode repetir a consulta uma vez por broadcast na sub-rede selecionada de /24 a /30. A consulta não inclui credenciais. Só uma resposta do IP e ID esperados pode determinar a porta do controle. Os comandos continuam individuais.
+
 O controle exige ID cadastrado, descoberta recente no endereço, porta anunciada e correspondência da resposta ao pedido. Essas verificações evitam destinos acidentais; não constituem autenticação contra um atacante da LAN. O checksum XOR GUTE não é uma assinatura. A implementação limita respostas, duração e concorrência e não renova tokens pela nuvem. Em erro de confirmação, uma nova consulta é necessária antes de repetir a alteração.
 
 A consulta SD usa o mesmo vínculo e verificações de destino. Apenas datas e listagens são expostas pela API, em intervalos/páginas limitados, sem caminhos de arquivos arbitrários ou operações destrutivas. Horários e tipos de gravação são retornados ao navegador local, mas não gravados nos logs de sessão. A interface limpa resultados antigos após falhas e mudanças de seleção.

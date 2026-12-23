@@ -46,7 +46,7 @@ O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se
 ### Windows x64
 
 1. Use o instalador `CameraLocal-<versão>-Setup-x64.exe` do projeto. A versão beta ainda não tem assinatura digital. Confira o SHA-256 com `Get-FileHash` no PowerShell e compare com o arquivo `.sha256` da mesma versão.
-2. Escolha se os serviços devem iniciar ao entrar no Windows. Abra **Câmera local** no menu Iniciar. A interface usa o navegador padrão.
+2. Escolha se os serviços devem iniciar ao entrar no Windows. Na última tela, **Abrir Câmera local agora** abre o navegador padrão. Você também pode usar **Câmera local** no menu Iniciar. Uma atualização permite mudar a opção de início automático. Em modo silencioso, `/S` mantém a escolha anterior sem abrir o navegador. Use `/AUTOSTART=1` ou `/AUTOSTART=0` para mudar essa escolha.
 3. Na mesma rede da câmera, selecione a sub-rede em **Buscar** ou informe manualmente IP, porta RTSP e credenciais. A identificação `if7`, por exemplo, é o índice da interface do Windows.
 4. Use **Encerrar Câmera local** para parar os serviços. Fechar a guia do navegador mantém os serviços ativos.
 
@@ -106,7 +106,11 @@ No Monitor, selecione a câmera no topo de **Comandos da câmera**. A engrenagem
 
 **Câmeras** reúne a lista, a busca e os formulários de cada aparelho. **Preferências** contém aparência, busca automática e diagnóstico. O vídeo é desconectado ao sair do Monitor e retomado quando você volta.
 
-Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. Somente a escolha do tema é salva no localStorage deste navegador; credenciais continuam no arquivo privado da instalação.
+Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. O navegador guarda o tema, o estado da barra lateral e a última combinação de modo e qualidade que exibiu um quadro de cada câmera. As credenciais continuam no arquivo privado da instalação.
+
+**Estável** e **Original** usam MSE. Original mantém menos vídeo em reserva e pode travar mais em redes instáveis. Para voltar aos padrões, use **Restaurar Principal e Estável**. Se o WebRTC experimental não receber vídeo no Edge, escolha **Voltar ao Estável**. Essa falha pode ocorrer mesmo com a câmera acessível.
+
+Se a lista de redes falhar, verifique as permissões do aplicativo e use **Listar redes novamente**. Você também pode informar o IP manualmente. Se o Windows bloquear o acesso à rede, confira as regras do firewall para o aplicativo.
 
 Os avisos distinguem espera por vídeo, credenciais recusadas, caminho de fluxo inexistente, conexão recusada e formato incompatível quando o reprodutor recebe essas evidências. Mensagens desconhecidas permanecem genéricas, sem inventar a causa ou mostrar URLs com senhas. A mensagem de falta de quadros indica ausência de reprodução, não confirma que a câmera está desligada.
 
@@ -256,7 +260,7 @@ O reprodutor também reinicia a conexão e o pipeline de mídia quando o vídeo 
 
 ### Registros locais por sessão
 
-Uma sessão corresponde a uma abertura ou recarga da página, incluindo as reconexões feitas dentro dela. Os registros ficam em `~/.local/share/camera-local/logs/`, fora do repositório, com diretórios `700` e arquivos `600`:
+Uma sessão corresponde a uma abertura ou recarga da página, incluindo as reconexões feitas dentro dela. Os registros ficam em `%LOCALAPPDATA%\CameraLocal\app\logs` no Windows e em `~/.local/share/camera-local/logs/` no Linux. Cada tentativa registra o modo, o transporte, a qualidade e, quando disponíveis, as dimensões do vídeo e o tempo até o primeiro quadro.
 
 | Categoria | Conteúdo e limites |
 | --- | --- |

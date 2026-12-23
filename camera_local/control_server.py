@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                 cleaned = metrics(body.get('data'))
                 camera_id = body.get('camera_id')
                 camera_id = camera_id if isinstance(camera_id, str) and camera_id in MANAGER.controllers else ''
-                if body['event'] == 'upstream_failure':
+                if body['event'] == 'upstream_failure' and cleaned.get('code') not in ('webrtc_failed', 'denied'):
                     with MANAGER.lock:
                         current = next((dict(c) for c in MANAGER.config['cameras'] if c['id'] == body.get('camera_id')), None)
                     if current:
