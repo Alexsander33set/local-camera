@@ -58,18 +58,32 @@ def reachable_macs(interface):
         return {}
 
 
+# Avoid loading the NetTCPIP cmdlet and its CIM provider on every catalog refresh.
+WINDOWS_ADDRESSES = """
+foreach ($adapter in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ($adapter.OperationalStatus -ne 'Up' -or !$adapter.Supports('IPv4')) { continue }
+    $properties = $adapter.GetIPProperties()
+    $index = $properties.GetIPv4Properties().Index
+    foreach ($ip in $properties.UnicastAddresses) {
+        if ($ip.Address.AddressFamily -eq 'InterNetwork' -and $ip.DuplicateAddressDetectionState -eq 'Preferred') {
+            [pscustomobject]@{InterfaceIndex=$index; IPAddress=$ip.Address.ToString(); Mask=$ip.IPv4Mask.ToString()}
+        }
+    }
+}
+"""
+
+
 def interfaces():
     result = []
     if os.name == 'nt':
-        rows = windows_rows('Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | '
-                            'Select-Object InterfaceIndex,IPAddress,PrefixLength')
+        rows = windows_rows(WINDOWS_ADDRESSES)
         if rows is None:
             raise ValueError('Não foi possível listar as redes. Confira as permissões do aplicativo e tente novamente.')
         for row in rows:
-            if type(row.get('InterfaceIndex')) is not int or not isinstance(row.get('IPAddress'), str) or type(row.get('PrefixLength')) is not int:
+            if type(row.get('InterfaceIndex')) is not int or not isinstance(row.get('IPAddress'), str) or not isinstance(row.get('Mask'), str):
                 raise ValueError('Dados de rede inválidos.')
             address = str(ipaddress.IPv4Address(row['IPAddress']))
-            network = ipaddress.ip_network(f"{address}/{row['PrefixLength']}", strict=False)
+            network = ipaddress.ip_network(f"{address}/{row['Mask']}", strict=False)
             if any(network.subnet_of(n) for n in PRIVATE):
                 result.append({'name': f"if{row['InterfaceIndex']}", 'address': address, 'network': str(network)})
         return result
