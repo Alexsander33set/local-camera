@@ -25,11 +25,14 @@ def windows_rows(command):
     shell = os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     try:
         data = subprocess.check_output([shell, '-NoProfile', '-NonInteractive', '-Command',
-            'ConvertTo-Json -Compress -InputObject @(' + command + ')'],
-            stderr=subprocess.DEVNULL, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
-        return json.loads(data)
+            "$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(" + command + ")"],
+            stderr=subprocess.DEVNULL, timeout=6, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        rows = json.loads(data)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError
+        return rows
     except (ValueError, OSError, subprocess.SubprocessError):
-        return []
+        return None
 
 
 def reachable_macs(interface):
@@ -39,8 +42,10 @@ def reachable_macs(interface):
         rows = windows_rows('Get-NetNeighbor -AddressFamily IPv4 -State Reachable -InterfaceIndex '
                             + interface[2:] + ' | Select-Object IPAddress,LinkLayerAddress')
         result = {}
-        for row in rows:
-            mac = (row.get('LinkLayerAddress') or '').lower().replace('-', ':')
+        for row in rows or []:
+            if not isinstance(row.get('LinkLayerAddress'), str) or not isinstance(row.get('IPAddress'), str):
+                continue
+            mac = row['LinkLayerAddress'].lower().replace('-', ':')
             if valid_mac(mac):
                 result[row['IPAddress']] = mac
         return result
@@ -58,8 +63,12 @@ def interfaces():
     if os.name == 'nt':
         rows = windows_rows('Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | '
                             'Select-Object InterfaceIndex,IPAddress,PrefixLength')
+        if rows is None:
+            raise ValueError('Não foi possível listar as redes. Confira as permissões do aplicativo e tente novamente.')
         for row in rows:
-            address = row['IPAddress']
+            if type(row.get('InterfaceIndex')) is not int or not isinstance(row.get('IPAddress'), str) or type(row.get('PrefixLength')) is not int:
+                raise ValueError('Dados de rede inválidos.')
+            address = str(ipaddress.IPv4Address(row['IPAddress']))
             network = ipaddress.ip_network(f"{address}/{row['PrefixLength']}", strict=False)
             if any(network.subnet_of(n) for n in PRIVATE):
                 result.append({'name': f"if{row['InterfaceIndex']}", 'address': address, 'network': str(network)})

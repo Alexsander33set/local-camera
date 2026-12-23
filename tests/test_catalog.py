@@ -449,3 +449,19 @@ class WindowsDiscoveryTests(unittest.TestCase):
         query.reset_mock()
         self.assertEqual(discovery.reachable_macs('if7;'), {})
         query.assert_not_called()
+
+    def test_windows_network_enumeration_errors_are_not_empty_success(self):
+        import subprocess
+        with patch.dict('os.environ', {'SystemRoot':'C:/Windows'}), patch('discovery.subprocess.check_output') as query:
+            for error in (PermissionError(), subprocess.TimeoutExpired('shell', 6), b'invalid', b'[]'):
+                query.side_effect = [error]
+                self.assertEqual(discovery.windows_rows('query'), [] if error == b'[]' else None)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'settings.json'
+            write(path, empty())
+            manager = Manager(path)
+            with patch('discovery.interfaces', side_effect=[ValueError('private'), []]):
+                failed = manager.view()
+                self.assertIn('permissões', failed['network_error'])
+                self.assertNotIn('private', str(failed))
+                self.assertNotIn('network_error', manager.view())

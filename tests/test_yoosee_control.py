@@ -104,3 +104,33 @@ class ControlTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WindowsFallbackTests(unittest.TestCase):
+    def test_broadcast_only_after_timeout_and_only_matching_peer(self):
+        import socket
+        reply = bytearray(102)
+        struct.pack_into('<HH', reply, 0, 0x370, 102)
+        struct.pack_into('<Q', reply, 28, 789)
+        struct.pack_into('<H', reply, 44, 44879)
+        sock = Mock()
+        sock.getsockname.return_value = NETWORK['address'], 30000
+        sock.recvfrom.side_effect = [socket.timeout(), (reply, ('192.168.50.21', 5020)), (reply, (CAMERA['host'], 5021))]
+        with patch('yoosee_control.os.name', 'nt'), patch('yoosee_control.interfaces', return_value=[NETWORK]), \
+                patch('yoosee_control.socket.socket', return_value=sock), patch('yoosee_control.time.monotonic', side_effect=[0,1,3,3,4]):
+            with Client(CAMERA, PROFILE) as client:
+                self.assertEqual(client.peer, (CAMERA['host'], 44879))
+        self.assertEqual([c.args[1] for c in sock.sendto.call_args_list], [(CAMERA['host'],8899),('192.168.50.255',8899)])
+        sock.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+
+    def test_no_broadcast_on_large_network_and_bounded_timeout(self):
+        for prefix, count in [(24,2),(16,1)]:
+            sock = Mock()
+            sock.getsockname.return_value = NETWORK['address'], 30000
+            sock.recvfrom.side_effect = TimeoutError()
+            network = dict(NETWORK, network='192.168.50.0/24' if prefix == 24 else '192.168.0.0/16')
+            with patch('yoosee_control.os.name','nt'), patch('yoosee_control.interfaces', return_value=[network]), \
+                    patch('yoosee_control.socket.socket', return_value=sock), patch('yoosee_control.time.monotonic',side_effect=[0,3,3,6]):
+                with self.assertRaisesRegex(ValueError, 'não respondeu'):
+                    with Client(CAMERA, PROFILE): pass
+            self.assertEqual(sock.sendto.call_count,count)

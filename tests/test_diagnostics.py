@@ -21,3 +21,13 @@ class DiagnosticsTests(unittest.TestCase):
                 result=diagnostics.check(config())
                 self.assertEqual(result['code'],code)
                 self.assertNotIn('secret',str(result))
+
+    def test_windows_denied_does_not_suggest_a_new_address(self):
+        error = OSError('secret')
+        error.winerror = 10013
+        for blocked in [error, PermissionError('secret')]:
+            diagnostics.CACHE.clear()
+            with patch('socket.create_connection', side_effect=blocked):
+                result = diagnostics.check(config())
+                self.assertEqual(result['code'], 'denied')
+                self.assertNotIn('secret', str(result))
