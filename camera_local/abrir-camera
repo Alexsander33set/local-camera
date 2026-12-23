@@ -19,10 +19,6 @@ WINDOWS = os.name == 'nt'
 VIDEO = BASE / ('go2rtc.exe' if WINDOWS else 'go2rtc')
 if WINDOWS:
     from windows_service import running
-    if '--stop' not in sys.argv and not (BASE/'settings.json').exists():
-        from settings import write
-        from catalog import empty
-        write(BASE/'settings.json', empty())
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 if '--version' in sys.argv:
@@ -101,23 +97,39 @@ def start(name, command, check):
     raise SystemExit(f'Não foi possível iniciar {name}. Consulte {BASE / "logs/services" / (name + ".jsonl")} e confira as portas locais.')
 
 
-with (BASE / '.launch.lock').open('w') as lock:
-    lock_file(lock)
-    if '--stop' in sys.argv:
-        stop_managed('controls', BASE / 'control_server.py')
-        stop_managed('video', VIDEO)
-        raise SystemExit(0)
-    CONFIG = read()
-    write_go2rtc(CONFIG, BASE)
-    URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
-    if '--restart-video' in sys.argv:
-        stop_managed('video', VIDEO)
-    start('video', [str(VIDEO), '-config', str(BASE/'go2rtc.yaml')],
-          lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: isinstance(d, dict)))
-    if '--restart-video' in sys.argv:
-        raise SystemExit(0)
-    start('controls', [sys.executable, str(BASE/'control_server.py')],
-          lambda: healthy(CONFIG['panel_port'], '/api/status', lambda d: d.get('service') == 'camera-local-controls'))
-if '--serve-only' not in sys.argv:
-    if not webbrowser.open(URL):
-        print(f'Serviços iniciados. Abra em um navegador com H.264/MSE: {URL}')
+def launch():
+    with (BASE / '.launch.lock').open('a+b') as lock:
+        lock.seek(0)
+        lock_file(lock)
+        if '--stop' in sys.argv:
+            stop_managed('controls', BASE / 'control_server.py')
+            stop_managed('video', VIDEO)
+            raise SystemExit(0)
+        if WINDOWS and not (BASE/'settings.json').exists():
+            from settings import write
+            from catalog import empty
+            write(BASE/'settings.json', empty())
+        CONFIG = read()
+        write_go2rtc(CONFIG, BASE)
+        URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
+        if '--restart-video' in sys.argv:
+            stop_managed('video', VIDEO)
+        start('video', [str(VIDEO), '-config', str(BASE/'go2rtc.yaml')],
+              lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: isinstance(d, dict)))
+        if '--restart-video' in sys.argv:
+            raise SystemExit(0)
+        start('controls', [sys.executable, str(BASE/'control_server.py')],
+              lambda: healthy(CONFIG['panel_port'], '/api/status', lambda d: d.get('service') == 'camera-local-controls'))
+    if '--serve-only' not in sys.argv:
+        if not webbrowser.open(URL):
+            print(f'Serviços iniciados. Abra em um navegador com H.264/MSE: {URL}')
+
+
+try:
+    launch()
+except (OSError, ValueError, SystemExit) as exc:
+    if WINDOWS and len(sys.argv) == 1 and (not isinstance(exc, SystemExit) or exc.code):
+        import ctypes
+        message = str(exc) if isinstance(exc, SystemExit) else 'Confira o cadastro e os arquivos da instalação.'
+        ctypes.windll.user32.MessageBoxW(None, message, 'Câmera local', 0x10)
+    raise
