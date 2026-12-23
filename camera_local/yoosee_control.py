@@ -1,5 +1,6 @@
 """Bounded local spotlight controls for a camera paired from an owned capture."""
 import ipaddress
+import os
 import json
 from pathlib import Path
 import secrets
@@ -63,8 +64,18 @@ class Client:
             self.sock.settimeout(.2)
             self.sock.sendto(make_probe(secrets.randbits(32), self.sock.getsockname()[1]), (self.host, 8899))
             deadline = time.monotonic() + 2
+            fallback = os.name == 'nt' and 24 <= net.prefixlen <= 30
             received = 0
-            while time.monotonic() < deadline and received < 128:
+            while received < 128:
+                if time.monotonic() >= deadline:
+                    if not fallback:
+                        break
+                    # Only the credential-free probe may use broadcast. Replies still need the saved IP and ID.
+                    fallback = False
+                    self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    self.sock.sendto(make_probe(secrets.randbits(32), self.sock.getsockname()[1]),
+                                     (str(net.broadcast_address), 8899))
+                    deadline = time.monotonic() + 2
                 try:
                     raw, peer = self.sock.recvfrom(1025)
                 except socket.timeout:

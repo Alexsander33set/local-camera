@@ -70,9 +70,37 @@ jobs:
           path: dist/*
           if-no-files-found: error
           compression-level: 0
+  build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nsis zstd
+      - run: python3 tools/build_windows.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installer-windows-x64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+  test-windows:
+    needs: build-windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installer-windows-x64
+          path: dist
+      - run: python tests/smoke-windows.py
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, clean-install, build-installers]
+    needs: [test, clean-install, build-installers, test-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -129,6 +157,8 @@ jobs:
           for arch in amd64 arm64; do
             sha256sum --strict --check "camera-local-$TAG-linux-$arch.tar.gz.sha256"
           done
+          setup="CameraLocal-${TAG#v}-Setup-x64.exe"
+          sha256sum --strict --check "$setup.sha256"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
             [[ "$current" == "$GITHUB_SHA" ]]
@@ -138,7 +168,7 @@ jobs:
           if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
             [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
           fi
-          gh release create "$TAG" "camera-local-$TAG-linux-amd64.tar.gz" \
+          gh release create "$TAG" "$setup" "$setup.sha256" "camera-local-$TAG-linux-amd64.tar.gz" \
             "camera-local-$TAG-linux-amd64.tar.gz.sha256" "camera-local-$TAG-linux-arm64.tar.gz" \
             "camera-local-$TAG-linux-arm64.tar.gz.sha256" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Câmera local $TAG" --generate-notes

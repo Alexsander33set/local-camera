@@ -157,6 +157,8 @@ function connection(title, detail, severity='warning') {
 }
 function videoFailure(code) {
   const messages = {
+    denied:['O sistema bloqueou o acesso à rede','Confira as permissões do aplicativo e as regras do firewall.'],
+    webrtc_failed:['A conexão WebRTC falhou','O navegador não conseguiu receber o vídeo por WebRTC. Volte ao modo Estável para usar MSE.'],
     authentication:['A câmera recusou as credenciais','Confira o usuário e a senha RTSP/NVR nas configurações desta câmera.'],
     path:['O fluxo de vídeo não foi encontrado','Confira os caminhos Principal e Leve nas configurações avançadas.'],
     refused:['A câmera recusou a conexão','Verifique se RTSP/NVR está habilitado e se a porta configurada está correta.'],
@@ -166,9 +168,16 @@ function videoFailure(code) {
     unknown:['A transmissão não pôde iniciar','A causa ainda não foi identificada. Verifique a conexão e as configurações desta câmera.']
   };
   clearTimeout(connectionTimer);
+  if (code === 'webrtc_failed') {
+    try {
+      if (JSON.parse(localStorage.getItem(videoPreference()))?.mode === 'webrtc') localStorage.removeItem(videoPreference());
+    } catch {}
+  }
+  $('#use-stable').hidden = code !== 'webrtc_failed';
+  $('#connection-rebind').hidden = ['denied','webrtc_failed'].includes(code);
   videoStatus('Vídeo indisponível', 'error');
   connection(...(typeof code === 'string' && Object.hasOwn(messages, code) ? messages[code] : messages.unknown), 'error');
-  if (['authentication','path','codec'].includes(code)) {
+  if (['authentication','path','codec','denied','webrtc_failed'].includes(code)) {
     recoveryActive = false;
     renderRecovery();
   } else recoverAddress();
@@ -179,7 +188,8 @@ $('#diagnose').addEventListener('click', async event => {
   el.disabled = true; connection('Verificando conexão','Consultando somente a porta da câmera cadastrada…');
   try {
     const result = await command('diagnose',{id});
-    if (id === selected && host === camera()?.host) connection(result.code === 'port_open' ? 'A porta da câmera está acessível' : 'A câmera não está acessível', result.message, result.code === 'port_open' ? 'info' : 'error');
+    if (id === selected && host === camera()?.host && result.code === 'denied') videoFailure('denied');
+    else if (id === selected && host === camera()?.host) connection(result.code === 'port_open' ? 'A porta da câmera está acessível' : 'A câmera não está acessível', result.message, result.code === 'port_open' ? 'info' : 'error');
   } catch { connection('Não foi possível verificar','O painel não respondeu. Abra novamente pelo atalho.','error'); }
   finally { el.disabled = false; }
 });
@@ -196,24 +206,52 @@ $('#connection-rebind').addEventListener('click', () => {
     $('#rebind-review').scrollIntoView({block:'center'});
   }
 });
+function videoPreference() {
+  return 'camera-local-video-' + selected;
+}
+function restoreVideo() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(videoPreference())); } catch {}
+  $('#quality').value = saved?.quality === 'leve' ? 'camera_leve' : 'camera';
+  $('#playback').value = ['stable','fast','webrtc'].includes(saved?.mode) ? saved.mode : 'stable';
+}
+function playbackOptions() {
+  const mode = $('#playback').value;
+  return {mode, transport:mode === 'webrtc' ? 'webrtc' : 'mse', quality:$('#quality').value === 'camera_leve' ? 'leve' : 'principal'};
+}
+$('#reset-video').addEventListener('click', () => {
+  try { localStorage.removeItem(videoPreference()); } catch {}
+  $('#quality').value = 'camera';
+  $('#playback').value = 'stable';
+  reloadVideo();
+});
+$('#use-stable').addEventListener('click', () => {
+  $('#playback').value = 'stable';
+  reloadVideo();
+});
 function reloadVideo() {
   const current = camera();
   recoveryActive = false;
   renderRecovery();
   clearTimeout(connectionTimer);
   if (page() !== 'home' || !current) { if (streamCamera) diagnosticEvent('player_stop'); streamCamera = ''; $('#video').src = 'about:blank'; return; }
+  if (streamCamera !== current.id) restoreVideo();
   streamCamera = current.id;
+  $('#use-stable').hidden = true;
+  $('#connection-rebind').hidden = false;
   attemptId = globalThis.crypto?.randomUUID?.() || String(Date.now());
-  diagnosticEvent('player_start', {mode: $('#playback').value});
+  const options = playbackOptions();
+  diagnosticEvent('player_start', options);
   $('#connection-alert').hidden = true;
   connectionTimer = setTimeout(() => {
+    $('#video').contentWindow.postMessage({type:'camera-video-timeout',attempt:attemptId}, '__VIDEO_ORIGIN__');
+    if (options.mode === 'webrtc') return videoFailure('webrtc_failed');
     videoStatus('Sem vídeo', 'error');
     connection('Ainda sem vídeo', 'Não houve confirmação de reprodução. Verifique a conexão, as credenciais e o endereço da câmera.');
     recoverAddress();
   }, 15000);
-  const source = current.id + ($('#quality').value === 'camera_leve' ? '_leve' : '');
-  const mode = $('#playback').value;
-  $('#video').src = '__VIDEO_ORIGIN__/player.html?mode=' + mode + '&src=' + encodeURIComponent(source) + '&attempt=' + encodeURIComponent(attemptId) + '&v=__ASSET_VERSION__';
+  const source = current.id + (options.quality === 'leve' ? '_leve' : '');
+  $('#video').src = '__VIDEO_ORIGIN__/player.html?mode=' + options.mode + '&quality=' + options.quality + '&src=' + encodeURIComponent(source) + '&attempt=' + encodeURIComponent(attemptId) + '&v=__ASSET_VERSION__';
   videoStatus('Conectando…', 'pending');
 }
 function showCamera(reload = true) {
@@ -391,7 +429,7 @@ function render(data, reload = false) {
   $('#camera-select').replaceChildren(...data.cameras.map(c => option(c.name, c.id)));
   if (!data.cameras.length) $('#camera-select').append(option('Nenhuma câmera cadastrada', ''));
   $('#camera-select').value = selected;
-  const network = $('#network').value || data.discovery_interface;
+  const network = $('#network').value || data.discovery_interface || (data.networks.length === 1 ? data.networks[0].name : '');
   $('#network').replaceChildren(option('Escolha a rede…', ''), ...data.networks.map(n => option(`${n.name} · ${n.network}`, n.name)));
   $('#network').value = network;
   const preferenceNetwork = $('#preference-network').value || data.discovery_interface;
@@ -421,7 +459,8 @@ function render(data, reload = false) {
     results.append(li);
   }
   message('#change-notice', changes ? `${changes === 1 ? 'Possível mudança' : changes + ' possíveis mudanças'} de endereço. Confira em Câmeras.` : videoCandidates ? 'Há dispositivos de vídeo em outros endereços. Confira em Câmeras.' : '');
-  if (data.discovery_error) message('#discovery-status', data.discovery_error, true);
+  renderNetworks();
+  if (data.discovery_error && data.networks.length) message('#discovery-status', data.discovery_error, true);
   renderRebind();
   renderRecovery();
   showCamera(reload || previous?.id !== camera()?.id || previous?.host !== camera()?.host);
@@ -491,6 +530,7 @@ function prepareRebind(current, found) {
   message('#rebind-discovery-status', catalog.discovered.length ? 'Resultados da última busca. Você pode buscar novamente para atualizar.' : 'Clique em Buscar câmeras para localizar os endereços disponíveis.');
   message('#rebind-result-hint', 'Escolha o dispositivo que você reconhece como sua câmera. A seleção ainda não altera o cadastro.');
   message('#rebind-identity-hint', 'Os identificadores ONVIF e Yoosee são anunciados pelo aparelho e não comprovam sua identidade. A busca de vídeo RTSP/NVR verifica o serviço sem autenticar. Confira o aparelho antes de reutilizar sua senha.');
+  renderNetworks();
   renderRebind();
   if (found) selectRebindResult(found.discovery_id);
 }
@@ -524,6 +564,22 @@ function selectRebindResult(id) {
   message('#rebind-identity-hint', identification(found) ? `Identificador anunciado: ${identification(found)}. Esses anúncios podem ser imitados e não comprovam a identidade do aparelho. Vínculos não observados nesta busca serão removidos.` : 'Este endereço não tem identidade ONVIF confirmada. A busca não enviou sua senha. Ao salvar, um vínculo ONVIF anterior será removido, assim como um vínculo Yoosee não observado.');
   updateRebindControls();
 }
+function renderNetworks() {
+  const empty = !catalog.networks.length;
+  $('#discover').disabled = scanBusy || empty;
+  for (const button of document.querySelectorAll('.retry-networks')) button.hidden = !empty;
+  for (const selector of ['#discovery-status','#rebind-discovery-status']) {
+    if (empty) message(selector, catalog.network_error || 'Nenhuma rede local compatível. Conecte-se à rede da câmera ou informe o IP manualmente.', !!catalog.network_error);
+    else if ($(selector).dataset.empty === 'true') message(selector, 'Redes atualizadas. Escolha a rede da câmera.');
+    $(selector).dataset.empty = String(empty);
+  }
+}
+for (const el of document.querySelectorAll('.retry-networks')) el.addEventListener('click', async () => {
+  el.disabled = true;
+  try { render(await refresh()); }
+  catch (error) { message('#' + el.getAttribute('aria-controls'), error.message, true); }
+  finally { el.disabled = false; }
+});
 function renderRebind() {
   if (!rebind) return;
   const network = $('#rebind-network').value || $('#network').value || catalog.discovery_interface || (catalog.networks.length === 1 ? catalog.networks[0].name : '');
@@ -583,7 +639,7 @@ async function scan(network, status) {
     if (status && (status !== '#rebind-discovery-status' || context === rebind)) message(status, catalog.discovered.length ? `${catalog.discovered.length === 1 ? '1 dispositivo encontrado' : catalog.discovered.length + ' dispositivos encontrados'}. Escolha abaixo o endereço da sua câmera.` : 'Nenhum dispositivo de vídeo encontrado nesta rede. Confira se o computador e a câmera estão na mesma rede, ou informe o IP manualmente.');
   } catch (error) {
     if (status && (status !== '#rebind-discovery-status' || context === rebind)) message(status, error.message, true);
-  } finally { scanBusy = false; renderRecovery(); $('#discover').disabled = false; updateRebindControls(); }
+  } finally { scanBusy = false; renderRecovery(); renderNetworks(); updateRebindControls(); }
 }
 $('#discover').addEventListener('click', () => scan($('#network').value, '#discovery-status'));
 $('#rebind-discover').addEventListener('click', () => scan($('#rebind-network').value, '#rebind-discovery-status'));
@@ -637,12 +693,19 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('message', event => {
   if (event.origin !== '__VIDEO_ORIGIN__' || event.source !== $('#video').contentWindow) return;
-  if (event.data?.attempt && event.data.attempt !== attemptId) return;
+  if (!streamCamera || (event.data?.attempt && event.data.attempt !== attemptId)) return;
   if (event.data?.type === 'camera-video-failure') videoFailure(event.data.code);
-  if (event.data?.type === 'camera-video-event') diagnosticEvent(event.data.event, event.data.data);
-  if (event.data?.type === 'camera-video-metrics' && token) ensureSession().then(session => command('playback', {
-    ...event.data.stats, session_id: session, camera_id: streamCamera, attempt_id: attemptId
-  })).then(result => { if (result.session_expired) diagnosticSession = null; }).catch(() => {});
+  if (event.data?.type === 'camera-video-event') {
+    if (event.data.event === 'first_frame' && event.data.attempt === attemptId && streamCamera === selected) {
+      try { localStorage.setItem(videoPreference(), JSON.stringify(playbackOptions())); } catch {}
+    }
+    diagnosticEvent(event.data.event, event.data.data);
+  }
+  if (event.data?.type === 'camera-video-metrics' && token) {
+    const sample = {...event.data.stats, camera_id: streamCamera, attempt_id: attemptId};
+    ensureSession().then(session => command('playback', {...sample, session_id: session}))
+      .then(result => { if (result.session_expired) diagnosticSession = null; }).catch(() => {});
+  }
   if (event.data?.type === 'camera-video-status' && typeof event.data.text === 'string') {
     const text = event.data.text;
     videoStatus(text || 'Em reprodução', !text ? 'live' : text === 'Vídeo pausado' ? 'paused' : 'pending');
@@ -651,6 +714,7 @@ window.addEventListener('message', event => {
     else if (event.data.text === 'Aguardando vídeo…') {
       clearTimeout(connectionTimer);
       connectionTimer = setTimeout(() => {
+        if ($('#playback').value === 'webrtc') return videoFailure('webrtc_failed');
         connection('O vídeo está demorando a continuar', 'A transmissão ficou sem novos quadros. Verifique a conexão ou tente Reconectar vídeo.');
         recoverAddress();
       }, 8000);

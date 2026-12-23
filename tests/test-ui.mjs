@@ -43,6 +43,7 @@ async function setup(cameras = [], fixtures = {}) {
     return {ok:true,json:async()=>structuredClone(result)};
   };
   if (fixtures.media) w.CameraSdMedia = class { clear() {} refresh() {} start(...args) { fixtures.media(...args); } };
+  if (fixtures.saved) w.localStorage.setItem('camera-local-video-camera', fixtures.saved);
   w.eval(sdBrowser);
   w.eval(script); await tick();
   return {w,calls,dom,setCatalog(value){catalog={...catalog,...value};},async poll(){await poll();await tick();},$:(s)=>w.document.querySelector(s)};
@@ -654,4 +655,74 @@ test('automatic address changes reload the monitor without a confirmation reques
     assert.notEqual(t.$('#video').src,previous);
     assert.equal(t.$('#connection-alert').hidden,true);
   } finally { t.dom.window.close(); }
+});
+
+test('network failure and an empty network list allow retry and manual recovery',async()=>{
+ for(const network_error of ['', 'Não foi possível listar as redes. Confira as permissões.']){
+  const t=await setup([defaults],{catalog:{networks:[],network_error}});
+  try{
+   t.$('#connection-rebind').click();await tick();
+   assert.match(t.$('#rebind-discovery-status').textContent,network_error?/permissões/:/Nenhuma rede/);
+   assert.ok(t.$('#rebind-discover').disabled);
+   t.$('#rebind-manual').click();
+   assert.equal(t.$('#rebind-manual-fields').hidden,false);
+   const retry=t.$('#rebind-panel .retry-networks');
+   assert.equal(retry.hidden,false);
+   t.setCatalog({networks:[{name:'if7',network:'192.168.50.0/24'}],network_error:''});
+   retry.click();await tick();
+   assert.ok(retry.hidden);
+   assert.equal(t.$('#rebind-network').value,'if7');
+   assert.equal(t.$('#rebind-discover').disabled,false);
+  }finally{t.w.close();}
+ }
+});
+
+test('only decoded attempts persist per camera and failed WebRTC returns to stable without rescanning',async()=>{
+ const t=await setup([defaults,{...defaults,id:'cam_two',host:'192.168.50.21'}],{catalog:automatic});
+ const frame=()=>playerMessage(t,{type:'camera-video-event',event:'first_frame',attempt:new URL(t.$('#video').src).searchParams.get('attempt')});
+ try{
+  choose(t,'#quality','camera_leve');choose(t,'#playback','fast');
+  const old=new URL(t.$('#video').src).searchParams.get('attempt');
+  frame();
+  choose(t,'#camera-select','cam_two');
+  assert.equal(t.$('#quality').value,'camera');
+  assert.equal(t.$('#playback').value,'stable');
+  choose(t,'#playback','webrtc');
+  playerMessage(t,{type:'camera-video-event',event:'first_frame',attempt:old});
+  playerMessage(t,{type:'camera-video-failure',code:'webrtc_failed'});
+  assert.match(t.$('#connection-title').textContent,/WebRTC/);
+  assert.ok(t.$('#connection-rebind').hidden);
+  assert.equal(t.$('#use-stable').hidden,false);
+  t.$('#use-stable').click();
+  assert.equal(t.$('#playback').value,'stable');
+  assert.equal(t.w.localStorage.getItem('camera-local-video-cam_two'),null);
+  playerMessage(t,{type:'camera-video-failure',code:'denied'});
+  assert.match(t.$('#connection-detail').textContent,/permissões/);
+  assert.ok(!t.calls.some(c=>c.path==='/api/discover'));
+  choose(t,'#camera-select','camera');
+  assert.equal(t.$('#quality').value,'camera_leve');
+  assert.equal(t.$('#playback').value,'fast');
+  t.$('#reset-video').click();
+  assert.equal(t.$('#quality').value,'camera');
+  assert.equal(t.$('#playback').value,'stable');
+  assert.equal(t.w.localStorage.getItem('camera-local-video-camera'),null);
+  Object.defineProperty(t.w,'localStorage',{get(){throw Error('blocked');}});
+  choose(t,'#camera-select','cam_two');frame();
+  assert.equal(t.$('#playback').value,'stable');
+ }finally{t.w.close();}
+});
+
+test('a fresh page restores the last working selection and drops an unsuccessful experimental mode',async()=>{
+ const t=await setup([defaults],{saved:JSON.stringify({mode:'webrtc',quality:'leve'})});
+ try{
+  const query=new URL(t.$('#video').src).searchParams;
+  assert.equal(query.get('quality'),'leve');
+  assert.equal(query.get('mode'),'webrtc');
+  playerMessage(t,{type:'camera-video-failure',code:'webrtc_failed'});
+  assert.equal(t.w.localStorage.getItem('camera-local-video-camera'),null);
+  t.$('#use-stable').click();
+  assert.equal(new URL(t.$('#video').src).searchParams.get('mode'),'stable');
+  choose(t,'#quality','camera');
+  assert.equal(new URL(t.$('#video').src).searchParams.get('quality'),'principal');
+ }finally{t.w.close();}
 });

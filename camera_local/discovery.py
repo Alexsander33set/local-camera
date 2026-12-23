@@ -1,6 +1,6 @@
 """Bounded, credential-free ONVIF, Yoosee and RTSP discovery on a selected LAN."""
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
+import os
 import ipaddress
 import json
 import subprocess
@@ -21,7 +21,34 @@ S = 'http://www.w3.org/2003/05/soap-envelope'
 PRIVATE = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
+def windows_rows(command):
+    shell = os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    try:
+        data = subprocess.check_output([shell, '-NoProfile', '-NonInteractive', '-Command',
+            "$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(" + command + ")"],
+            stderr=subprocess.DEVNULL, timeout=6, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        rows = json.loads(data)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError
+        return rows
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
 def reachable_macs(interface):
+    if os.name == 'nt':
+        if not re.fullmatch(r'if[0-9]{1,10}', interface):
+            return {}
+        rows = windows_rows('Get-NetNeighbor -AddressFamily IPv4 -State Reachable -InterfaceIndex '
+                            + interface[2:] + ' | Select-Object IPAddress,LinkLayerAddress')
+        result = {}
+        for row in rows or []:
+            if not isinstance(row.get('LinkLayerAddress'), str) or not isinstance(row.get('IPAddress'), str):
+                continue
+            mac = row['LinkLayerAddress'].lower().replace('-', ':')
+            if valid_mac(mac):
+                result[row['IPAddress']] = mac
+        return result
     # Only fresh IPv4 neighbors on the interface used for this discovery.
     try:
         output = subprocess.check_output(['ip', '-j', '-4', 'neigh', 'show', 'dev', interface, 'nud', 'reachable'],
@@ -31,8 +58,40 @@ def reachable_macs(interface):
         return {}
 
 
+def windows_addresses():
+    import ctypes
+    get_table = ctypes.WinDLL('iphlpapi').GetIpAddrTable
+    size = ctypes.c_uint32(4096)
+    for _ in range(3):
+        table = ctypes.create_string_buffer(size.value)
+        status = get_table(table, ctypes.byref(size), False)
+        if status != 122:  # ERROR_INSUFFICIENT_BUFFER
+            break
+    if status:
+        raise ctypes.WinError(status)
+    return parse_windows_addresses(table)
+
+
+def parse_windows_addresses(table):
+    # MIB_IPADDRTABLE starts with a DWORD count. IPv4 bytes stay in network order.
+    count, = struct.unpack_from('<I', table)
+    row = struct.Struct('<4sI4s10xH')
+    if count * row.size > len(table) - 4:
+        raise ValueError('Dados de rede inválidos.')
+    return [(index, socket.inet_ntoa(address), socket.inet_ntoa(mask))
+            for address, index, mask, flags in row.iter_unpack(memoryview(table)[4:4 + count * row.size])
+            if not flags & (0x08 | 0x40 | 0x80)]  # disconnected, deleted or transient
+
+
 def interfaces():
     result = []
+    if os.name == 'nt':
+        for index, address, mask in windows_addresses():
+            network = ipaddress.ip_network(f'{address}/{mask}', strict=False)
+            if any(network.subnet_of(n) for n in PRIVATE):
+                result.append({'name': f'if{index}', 'address': address, 'network': str(network)})
+        return result
+    import fcntl
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for _, name in socket.if_nameindex():
             try:

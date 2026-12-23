@@ -54,6 +54,30 @@ def go2rtc_binary(machine, local=None):
     return data
 
 
+def stage_runtime(stage, config, *, windows=False):
+    origins = {'__VIDEO_ORIGIN__': f'http://127.0.0.1:{config["video_port"]}',
+               '__PANEL_ORIGIN__': f'http://127.0.0.1:{config["panel_port"]}'}
+    manifest = json.loads((ROOT/'runtime-files.json').read_text())
+    asset_version = hashlib.sha256(b''.join((ROOT/'camera_local'/name).read_bytes() for name in manifest)).hexdigest()[:16]
+    for relative in manifest:
+        source = ROOT/'camera_local'/relative
+        target = stage/relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = source.read_text()
+        if source.suffix in ('.js', '.html'):
+            text = text.replace('__ASSET_VERSION__', asset_version)
+            if windows and ('__PANEL_ORIGIN__' in text or '__VIDEO_ORIGIN__' in text):
+                template = stage/'templates'/relative
+                template.parent.mkdir(parents=True, exist_ok=True)
+                template.write_text(text, encoding='utf-8')
+            for marker, value in origins.items():
+                text = text.replace(marker, value)
+        if not windows and relative == 'abrir-camera':
+            # Use the interpreter validated during installation, even without shell PATH customizations.
+            text = '#!' + sys.executable + '\n' + text.split('\n', 1)[1]
+        target.write_text(text)
+
+
 def install(config, destination, binary=None, desktop=True, autostart=None):
     config = normalize(config)
     destination = destination.expanduser().absolute()
@@ -89,23 +113,9 @@ def install(config, destination, binary=None, desktop=True, autostart=None):
     version = read_app_version()
     # Build the entire payload before stopping the existing installation.
     destination.parent.mkdir(parents=True, exist_ok=True)
-    origins = {'__VIDEO_ORIGIN__': f'http://127.0.0.1:{config["video_port"]}',
-               '__PANEL_ORIGIN__': f'http://127.0.0.1:{config["panel_port"]}'}
-    manifest = json.loads((ROOT/'runtime-files.json').read_text())
-    origins['__ASSET_VERSION__'] = hashlib.sha256(b''.join((ROOT/'camera_local'/name).read_bytes() for name in manifest)).hexdigest()[:16]
     with tempfile.TemporaryDirectory(prefix='.camera-local-stage-', dir=destination.parent) as tmp:
         stage = Path(tmp)
-        for relative in manifest:
-            source = ROOT/'camera_local'/relative
-            target = stage/relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            text = source.read_text()
-            for marker, value in origins.items():
-                text = text.replace(marker, value)
-            if relative == 'abrir-camera':
-                # Use the interpreter validated during installation, even without shell PATH customizations.
-                text = '#!' + sys.executable + '\n' + text.split('\n', 1)[1]
-            target.write_text(text)
+        stage_runtime(stage, config)
         write(stage/'settings.json', config)
         (stage/'VERSION').write_text(version + '\n')
         write_private(stage/'go2rtc.yaml', build_go2rtc(config, destination))

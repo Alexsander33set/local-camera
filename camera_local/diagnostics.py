@@ -21,8 +21,11 @@ def check(camera):
             result = {'code':'refused', 'message':'O endereço recusou a conexão RTSP. Confira se RTSP/NVR está habilitado e se a porta está correta.'}
         except TimeoutError:
             result = {'code':'timeout', 'message':'O endereço salvo não respondeu a tempo. A câmera pode estar desligada, isolada da rede ou com outro IP após o DHCP.'}
-        except OSError:
-            result = {'code':'unreachable', 'message':'Não foi possível alcançar o endereço salvo pela rede. Confira a conexão e se o IP da câmera mudou.'}
+        except OSError as error:
+            if isinstance(error, PermissionError) or getattr(error, 'winerror', None) == 10013:
+                result = {'code':'denied', 'message':'O sistema bloqueou o acesso à rede. Confira as permissões do aplicativo e as regras do firewall.'}
+            else:
+                result = {'code':'unreachable', 'message':'Não foi possível alcançar o endereço salvo pela rede. Confira a conexão e se o IP da câmera mudou.'}
         if len(CACHE) >= 32:
             CACHE.clear()
         CACHE[key] = (time.monotonic(), result)

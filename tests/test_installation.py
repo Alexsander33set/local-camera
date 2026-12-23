@@ -94,5 +94,16 @@ class InstallationTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
 
+    def test_windows_origins_follow_current_ports_and_reset(self):
+        import runpy
+        install.stage_runtime(self.target, install.empty(), windows=True)
+        render_windows_assets = runpy.run_path(str(self.target/'stream_config.py'))['render_windows_assets']
+        self.assertFalse((self.target/'templates/stream_config.py').exists())
+        for delta in (20000, 0):
+            ports = dict(panel_port=1985+delta, video_port=1984+delta)
+            render_windows_assets(ports, self.target)
+            for path, name in [('app.js','video_port'),('web/index.html','panel_port'),('web/player.js','panel_port')]:
+                self.assertIn('http://127.0.0.1:' + str(ports[name]), (self.target/path).read_text())
+
 if __name__ == '__main__':
     unittest.main()

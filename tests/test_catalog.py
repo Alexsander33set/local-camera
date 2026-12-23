@@ -432,3 +432,48 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(merged[0]['yoosee_id'],yoosee['yoosee_id'])
         conflicts = discovery.merge_results([yoosee,{**yoosee,'yoosee_id':'4294967298'},rtsp])
         self.assertTrue(conflicts[0]['identity_conflict'])
+
+
+class WindowsDiscoveryTests(unittest.TestCase):
+    def test_native_windows_table_excludes_inactive_addresses(self):
+        import struct
+        import socket
+        data = struct.pack('<I', 4) + b''.join(
+            struct.pack('<4sI4sIIHH', socket.inet_aton('192.168.50.2'), 7,
+                        socket.inet_aton('255.255.255.0'), 1, 65535, 0, flags)
+            for flags in (5, 8, 64, 128))
+        self.assertEqual(discovery.parse_windows_addresses(data), [(7, '192.168.50.2', '255.255.255.0')])
+        with self.assertRaises(ValueError):
+            discovery.parse_windows_addresses(data[:-1])
+
+    @patch('discovery.os.name', 'nt')
+    @patch('discovery.windows_addresses')
+    @patch('discovery.windows_rows')
+    def test_only_private_ipv4_and_valid_neighbors(self, query, addresses):
+        addresses.return_value = [(7, address, '255.255.255.0')
+                              for address in ['192.168.50.2', '127.0.0.1', '169.254.1.1', '8.8.8.8']]
+        self.assertEqual(discovery.interfaces(), [
+            {'name':'if7', 'address':'192.168.50.2', 'network':'192.168.50.0/24'}])
+        query.return_value = [{'IPAddress':'192.168.50.3', 'LinkLayerAddress':'02-00-00-AA-BB-CC'},
+                              {'IPAddress':'192.168.50.4', 'LinkLayerAddress':'00-00-00-00-00-00'}]
+        self.assertEqual(discovery.reachable_macs('if7'), {'192.168.50.3':'02:00:00:aa:bb:cc'})
+        self.assertIn('-State Reachable -InterfaceIndex 7 ', query.call_args.args[0])
+        query.reset_mock()
+        self.assertEqual(discovery.reachable_macs('if7;'), {})
+        query.assert_not_called()
+
+    def test_windows_network_enumeration_errors_are_not_empty_success(self):
+        import subprocess
+        with patch.dict('os.environ', {'SystemRoot':'C:/Windows'}), patch('discovery.subprocess.check_output') as query:
+            for error in (PermissionError(), subprocess.TimeoutExpired('shell', 6), b'invalid', b'[]'):
+                query.side_effect = [error]
+                self.assertEqual(discovery.windows_rows('query'), [] if error == b'[]' else None)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'settings.json'
+            write(path, empty())
+            manager = Manager(path)
+            with patch('discovery.interfaces', side_effect=[ValueError('private'), []]):
+                failed = manager.view()
+                self.assertIn('permissões', failed['network_error'])
+                self.assertNotIn('private', str(failed))
+                self.assertNotIn('network_error', manager.view())

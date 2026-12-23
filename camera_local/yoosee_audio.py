@@ -1,17 +1,25 @@
 """AMR encoding and observed Yoosee media framing; audio stays in memory."""
 import ctypes
 import ctypes.util
+import os
+from pathlib import Path
 import struct
 from functools import lru_cache
 from yoosee_protocol import rc5_encrypt, rc5_schedule
 
 @lru_cache(maxsize=1)
 def available():
-    return bool(ctypes.util.find_library("opencore-amrnb"))
+    return bool(library())
+
+def library():
+    if os.name == 'nt':
+        dll = Path(__file__).with_name('libopencore-amrnb-0.dll')
+        return str(dll) if dll.is_file() else None
+    return ctypes.util.find_library('opencore-amrnb')
 
 class AmrEncoder:
     def __init__(self):
-        name = ctypes.util.find_library('opencore-amrnb')
+        name = library()
         if not name:
             raise ValueError('libopencore-amrnb não está disponível.')
         self.lib = ctypes.CDLL(name)

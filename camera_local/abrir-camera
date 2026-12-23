@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Launch local services and browser; no root or system-wide install required."""
-import fcntl
+from platform_io import lock_file
 import json
 import os
 import signal
@@ -15,6 +15,10 @@ from stream_config import write_go2rtc
 
 BASE = Path(__file__).resolve().parent
 os.umask(0o077)
+WINDOWS = os.name == 'nt'
+VIDEO = BASE / ('go2rtc.exe' if WINDOWS else 'go2rtc')
+if WINDOWS:
+    from windows_service import running
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 if '--version' in sys.argv:
@@ -31,6 +35,15 @@ def healthy(port, path, expected):
 
 
 def stop_managed(name, target):
+    if WINDOWS:
+        if running(name, stop=True):
+            for _ in range(160):
+                if not running(name):
+                    break
+                time.sleep(.05)
+            else:
+                raise SystemExit(f'{name} não encerrou.')
+        return
     pidfile = BASE / (name + '.pid')
     try:
         pid = int(pidfile.read_text())
@@ -53,7 +66,13 @@ def stop_managed(name, target):
 
 def start(name, command, check):
     target = Path(command[-1]) if name == 'controls' else Path(command[0])
+    if WINDOWS and running(name):
+        if check():
+            return
+        stop_managed(name, target)
     if check():
+        if WINDOWS:
+            raise SystemExit(f'Porta de {name} ocupada por outro serviço.')
         try:
             pid = int((BASE / (name + '.pid')).read_text())
             args = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
@@ -64,35 +83,56 @@ def start(name, command, check):
         raise SystemExit(f'A porta de {name} já pertence a outro serviço ou instalação. Confira as portas em settings.json.')
     process = subprocess.Popen([sys.executable, str(BASE/'service_runner.py'), name, *command],
                                cwd=BASE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
-    (BASE / (name + '.pid')).write_text(str(process.pid))
+                               stderr=subprocess.DEVNULL, start_new_session=not WINDOWS,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if not WINDOWS:
+        (BASE / (name + '.pid')).write_text(str(process.pid))
     for _ in range(50):
         if process.poll() is not None:
             break
-        if check():
+        if check() and (not WINDOWS or running(name)):
             return
         time.sleep(.1)
     stop_managed(name, Path(command[-1]) if name == 'controls' else Path(command[0]))
     raise SystemExit(f'Não foi possível iniciar {name}. Consulte {BASE / "logs/services" / (name + ".jsonl")} e confira as portas locais.')
 
 
-with (BASE / '.launch.lock').open('w') as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    if '--stop' in sys.argv:
-        stop_managed('controls', BASE / 'control_server.py')
-        stop_managed('video', BASE / 'go2rtc')
-        raise SystemExit(0)
-    CONFIG = read()
-    write_go2rtc(CONFIG, BASE)
-    URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
-    if '--restart-video' in sys.argv:
-        stop_managed('video', BASE / 'go2rtc')
-    start('video', [str(BASE/'go2rtc'), '-config', str(BASE/'go2rtc.yaml')],
-          lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: isinstance(d, dict)))
-    if '--restart-video' in sys.argv:
-        raise SystemExit(0)
-    start('controls', [sys.executable, str(BASE/'control_server.py')],
-          lambda: healthy(CONFIG['panel_port'], '/api/status', lambda d: d.get('service') == 'camera-local-controls'))
-if '--serve-only' not in sys.argv:
-    if not webbrowser.open(URL):
-        print(f'Serviços iniciados. Abra em um navegador com H.264/MSE: {URL}')
+def launch():
+    with (BASE / '.launch.lock').open('a+b') as lock:
+        lock.seek(0)
+        lock_file(lock)
+        if '--stop' in sys.argv:
+            stop_managed('controls', BASE / 'control_server.py')
+            stop_managed('video', VIDEO)
+            raise SystemExit(0)
+        if WINDOWS and not (BASE/'settings.json').exists():
+            from settings import write
+            from catalog import empty
+            write(BASE/'settings.json', empty())
+        CONFIG = read()
+        if WINDOWS:
+            from stream_config import render_windows_assets
+            render_windows_assets(CONFIG, BASE)
+        write_go2rtc(CONFIG, BASE)
+        URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
+        if '--restart-video' in sys.argv:
+            stop_managed('video', VIDEO)
+        start('video', [str(VIDEO), '-config', str(BASE/'go2rtc.yaml')],
+              lambda: healthy(CONFIG['video_port'], '/api/streams', lambda d: isinstance(d, dict)))
+        if '--restart-video' in sys.argv:
+            raise SystemExit(0)
+        start('controls', [sys.executable, str(BASE/'control_server.py')],
+              lambda: healthy(CONFIG['panel_port'], '/api/status', lambda d: d.get('service') == 'camera-local-controls'))
+    if '--serve-only' not in sys.argv:
+        if not webbrowser.open(URL):
+            print(f'Serviços iniciados. Abra em um navegador com H.264/MSE: {URL}')
+
+
+try:
+    launch()
+except (OSError, ValueError, SystemExit) as exc:
+    if WINDOWS and len(sys.argv) == 1 and (not isinstance(exc, SystemExit) or exc.code):
+        import ctypes
+        message = str(exc) if isinstance(exc, SystemExit) else 'Confira o cadastro e os arquivos da instalação.'
+        ctypes.windll.user32.MessageBoxW(None, message, 'Câmera local', 0x10)
+    raise

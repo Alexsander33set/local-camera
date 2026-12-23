@@ -1,6 +1,6 @@
 # Guia do Câmera local
 
-Vídeo de câmeras RTSP, movimento e controles Yoosee no navegador, sem depender do aplicativo do fabricante para o uso diário. Instalação por usuário no Linux, interface em português e acesso restrito ao próprio computador.
+Vídeo de câmeras RTSP, movimento e controles Yoosee no navegador, sem depender do aplicativo do fabricante para o uso diário. Instalação por usuário no Linux e no Windows, interface em português e acesso restrito ao próprio computador.
 
 **Em desenvolvimento.** Testado com uma câmera genérica que usa Yoosee, identificada via ONVIF como `Technology / IPC`, firmware `37.00.14`. Isso não implica compatibilidade com todas as câmeras Yoosee ou ONVIF. O controle da luz branca (Spotlight no Yoosee) foi validado nesse aparelho e requer um vínculo local obtido da captura autorizada do cliente Yoosee.
 
@@ -29,7 +29,8 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 | Python | 3.10 ou superior, incluindo SSL; apenas biblioteca padrão |
 | Certificados HTTPS | Pacote `ca-certificates`, para verificar o download oficial |
 | Navegador | Precisa de H.264 e Media Source Extensions; WebRTC é experimental |
-| Windows e macOS | Ainda não suportados pelo instalador |
+| Windows x64 | Beta com Python, go2rtc, FFmpeg e áudio incluídos. Testes automatizados no Windows Server 2025 |
+| macOS | Sem instalador |
 | Câmera | RTSP habilitado e acessível pela mesma LAN |
 | Movimentação | Perfil Yoosee específico; configurável e opcional |
 | Luz branca (Spotlight) | Controle local validado no aparelho testado, com vínculo privado prévio |
@@ -41,6 +42,24 @@ A implementação ONVIF deste firmware é parcial. A câmera pode aceitar um ped
 O computador pode estar no cabo e a câmera no Wi-Fi. Os dois devem conseguir se comunicar na rede; redes de convidados e isolamento de clientes podem impedir isso.
 
 ## Instalar
+
+### Windows x64
+
+1. Use o instalador `CameraLocal-<versão>-Setup-x64.exe` do projeto. A versão beta ainda não tem assinatura digital. Confira o SHA-256 com `Get-FileHash` no PowerShell e compare com o arquivo `.sha256` da mesma versão.
+2. Escolha se os serviços devem iniciar ao entrar no Windows. Na última tela, **Abrir Câmera local agora** abre o navegador padrão. Você também pode usar **Câmera local** no menu Iniciar. Uma atualização permite mudar a opção de início automático. Em modo silencioso, `/S` mantém a escolha anterior sem abrir o navegador. Use `/AUTOSTART=1` ou `/AUTOSTART=0` para mudar essa escolha.
+3. Na mesma rede da câmera, selecione a sub-rede em **Buscar** ou informe manualmente IP, porta RTSP e credenciais. A identificação `if7`, por exemplo, é o índice da interface do Windows.
+4. Use **Encerrar Câmera local** para parar os serviços. Fechar a guia do navegador mantém os serviços ativos.
+
+O aplicativo fica em `%LOCALAPPDATA%\CameraLocal\app`. Para atualizar, execute o novo instalador. A desinstalação em **Aplicativos instalados** preserva o cadastro e os vínculos. Para remover os dados privados, após desinstalar exclua os arquivos `settings.json` e `yoosee-pairings.json` dessa pasta.
+
+Se o painel não abrir, confira se as portas 1984, 1985 e 8555 estão livres. Para ver uma mensagem de erro, execute no PowerShell:
+
+```powershell
+Set-Location "$env:LOCALAPPDATA\CameraLocal\app"
+.\python.exe .\abrir-camera
+```
+
+### Linux
 
 Em Debian 12+, Ubuntu 22.04+ e Zorin 17/18, obtenha o código pelo Git (ou baixe e extraia o ZIP pelo GitHub).
 
@@ -87,7 +106,11 @@ No Monitor, selecione a câmera no topo de **Comandos da câmera**. A engrenagem
 
 **Câmeras** reúne a lista, a busca e os formulários de cada aparelho. **Preferências** contém aparência, busca automática e diagnóstico. O vídeo é desconectado ao sair do Monitor e retomado quando você volta.
 
-Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. Somente a escolha do tema é salva no localStorage deste navegador; credenciais continuam no arquivo privado da instalação.
+Há temas **Claro**, **Escuro** e **Acompanhar o sistema**. O navegador guarda o tema, o estado da barra lateral e a última combinação de modo e qualidade que exibiu um quadro de cada câmera. As credenciais continuam no arquivo privado da instalação.
+
+**Estável** e **Original** usam MSE. Original mantém menos vídeo em reserva e pode travar mais em redes instáveis. Para voltar aos padrões, use **Restaurar Principal e Estável**. Se o WebRTC experimental não receber vídeo no Edge, escolha **Voltar ao Estável**. Essa falha pode ocorrer mesmo com a câmera acessível.
+
+Se a lista de redes falhar, verifique as permissões do aplicativo e use **Listar redes novamente**. Você também pode informar o IP manualmente. Se o Windows bloquear o acesso à rede, confira as regras do firewall para o aplicativo.
 
 Os avisos distinguem espera por vídeo, credenciais recusadas, caminho de fluxo inexistente, conexão recusada e formato incompatível quando o reprodutor recebe essas evidências. Mensagens desconhecidas permanecem genéricas, sem inventar a causa ou mostrar URLs com senhas. A mensagem de falta de quadros indica ausência de reprodução, não confirma que a câmera está desligada.
 
@@ -105,7 +128,7 @@ Requer navegador com `getUserMedia` e `AudioWorklet`, acesso por `localhost`/`12
 
 As identidades anunciadas — UUID ONVIF e ID Yoosee — ficam vinculadas ao cadastro ao selecionar um resultado de busca. O ID Yoosee permite reconhecer inclusive câmeras que não respondem a WS-Discovery. O painel sugere o novo IP quando pelo menos um identificador coincide e nenhum contradiz o cadastro. Se não conseguir identificar a câmera pelo ID Yoosee e pelo MAC, o painel pede confirmação antes de usar a senha salva em outro IP.
 
-Nas novas instalações, a busca e a troca automática de IP vêm ativadas. Use apenas em redes de confiança. Para desativar, desmarque **Preferências → Busca automática → Atualizar o IP quando o ID Yoosee e o MAC coincidirem** e salve. Atualizações preservam as preferências existentes. O app usa a rede escolhida no cadastro ou a única rede local compatível com os endereços cadastrados. Se houver dúvida, escolha a rede em Preferências. O app aprende o MAC de cada câmera no endereço já cadastrado quando o ID Yoosee coincide, ou ao confirmar um resultado da busca. Se o endereço já tiver mudado antes dessa primeira identificação, confirme a troca uma vez. As próximas buscas automáticas atualizam o vídeo e os controles sem intervenção quando o ID e o MAC coincidem sem conflitos e a porta RTSP responde. Várias câmeras podem trocar de IP entre si na mesma busca. Sem uma correspondência segura, a troca continua manual. A leitura do MAC usa o comando Linux `ip` do pacote `iproute2`.
+Nas novas instalações, a busca e a troca automática de IP vêm ativadas. Use apenas em redes de confiança. Para desativar, desmarque **Preferências → Busca automática → Atualizar o IP quando o ID Yoosee e o MAC coincidirem** e salve. Atualizações preservam as preferências existentes. O app usa a rede escolhida no cadastro ou a única rede local compatível com os endereços cadastrados. Se houver dúvida, escolha a rede em Preferências. O app aprende o MAC de cada câmera no endereço já cadastrado quando o ID Yoosee coincide, ou ao confirmar um resultado da busca. Se o endereço já tiver mudado antes dessa primeira identificação, confirme a troca uma vez. As próximas buscas automáticas atualizam o vídeo e os controles sem intervenção quando o ID e o MAC coincidem sem conflitos e a porta RTSP responde. Várias câmeras podem trocar de IP entre si na mesma busca. Sem uma correspondência segura, a troca continua manual. A leitura do MAC usa `ip` do pacote `iproute2` no Linux e `Get-NetNeighbor` no Windows.
 
 Com **Preferências → Busca automática** ativada, se a câmera não responder no Monitor, o painel busca na rede escolhida uma vez por câmera a cada abertura do painel. Quando houver uma correspondência única ou apenas um endereço possível, confira o IP e clique em **Usar IP** para autorizar a senha salva e reconectar no Monitor. Se a identidade não for confirmada, compare o IP com o aplicativo da câmera. **Outras opções** abre o menu completo. Com vários candidatos sem correspondência única, use **Ver endereços**. A busca periódica em segundo plano fica suspensa enquanto há vídeo avançando nas amostras do navegador. Sem progresso recente, verifica a rede com intervalo mínimo de cinco minutos entre buscas periódicas. A busca manual continua disponível a qualquer momento. No menu completo, selecione o resultado, confira a câmera e marque a autorização para reutilizar suas credenciais. O painel atualiza o vídeo e o destino dos controles juntos.
 
@@ -237,7 +260,7 @@ O reprodutor também reinicia a conexão e o pipeline de mídia quando o vídeo 
 
 ### Registros locais por sessão
 
-Uma sessão corresponde a uma abertura ou recarga da página, incluindo as reconexões feitas dentro dela. Os registros ficam em `~/.local/share/camera-local/logs/`, fora do repositório, com diretórios `700` e arquivos `600`:
+Uma sessão corresponde a uma abertura ou recarga da página, incluindo as reconexões feitas dentro dela. Os registros ficam em `%LOCALAPPDATA%\CameraLocal\app\logs` no Windows e em `~/.local/share/camera-local/logs/` no Linux. Cada tentativa registra o modo, o transporte, a qualidade e, quando disponíveis, as dimensões do vídeo e o tempo até o primeiro quadro.
 
 | Categoria | Conteúdo e limites |
 | --- | --- |
@@ -269,7 +292,7 @@ npm test
 
 Para executar os testes do reprodutor e da interface, instale Node.js 22 e use `npm ci --ignore-scripts`. O CI testa Python 3.10 e 3.12 com FFmpeg e executa o instalador em Ubuntu 22.04 e Debian 12 mínimos. As verificações cobrem dependências, menu e autostart, inicialização, atualização offline e parada. A execução em contêiner usa câmeras fictícias.
 
-O CI também gera arquivos `.tar.gz` e `.sha256` para AMD64 e ARM64 e testa os dois pacotes no Debian 12. Quando um pull request é mesclado na `main` com um aumento em [VERSION](../VERSION), o workflow publica os pacotes em uma release `vX.Y.Z` após as verificações passarem. A versão do painel é independente da versão do go2rtc.
+O CI cria o instalador Windows x64 no Ubuntu com NSIS e zstd (`python3 tools/build_windows.py`) e testa o pacote no Windows. O CI também gera arquivos `.tar.gz` e `.sha256` para AMD64 e ARM64 e testa os dois pacotes no Debian 12. Quando um pull request é mesclado na `main` com um aumento em [VERSION](../VERSION), o workflow publica os pacotes em uma release `vX.Y.Z` após as verificações passarem. A versão do painel é independente da versão do go2rtc.
 
 Para repetir o teste de instalação isolada, se tiver Docker instalado:
 

@@ -56,7 +56,7 @@ def validate(raw):
 
 def read(path=None):
     path = Path(path or os.environ.get('CAMERA_LOCAL_CONFIG', Path(__file__).with_name('settings.json')))
-    return validate(json.loads(path.read_text()))
+    return validate(json.loads(path.read_text(encoding='utf-8')))
 
 
 def write(path, config):
@@ -65,7 +65,7 @@ def write(path, config):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.settings-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             json.dump(config, stream, ensure_ascii=False, indent=2)
             stream.write('\n')
             stream.flush()

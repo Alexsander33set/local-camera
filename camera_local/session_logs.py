@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import json
-import fcntl
+from platform_io import lock_file, open_private
 import io
 import math
 import os
@@ -16,15 +16,16 @@ SESSION_BYTES = 1024 * 1024
 MAX_SESSIONS = 10
 RETENTION_DAYS = 7
 SID = re.compile(r'^\d{8}T\d{12}Z-[a-f0-9]{16}$')
-EVENTS = frozenset(('session_start', 'page_view', 'player_start', 'player_stop', 'ws_open', 'ws_close',
+EVENTS = frozenset(('session_start', 'page_view', 'player_start', 'first_frame', 'player_stop', 'ws_open', 'ws_close',
                     'upstream_failure', 'waiting', 'playing', 'pause', 'recovery_attempt', 'recovered',
                     'manual_reload', 'visibility', 'online', 'offline', 'page_hide', 'media_error'))
-CODES = frozenset(('authentication', 'path', 'refused', 'timeout', 'unreachable', 'codec', 'unknown',
+CODES = frozenset(('denied', 'webrtc_failed', 'authentication', 'path', 'refused', 'timeout', 'unreachable', 'codec', 'unknown',
                    'port_open', 'none', 'network', 'decode', 'aborted', 'unsupported', 'stall', 'startup',
                    'websocket', 'server_error', 'playing', 'cooldown'))
 NUMBERS = frozenset(('time', 'ready', 'rate', 'decoded', 'dropped', 'ws', 'framesDecoded', 'framesDropped',
                      'freezeCount', 'packetsLost', 'jitter', 'bytesReceived', 'elapsed_ms', 'attempt', 'close_code'))
-STATES = {'mode': {'mse', 'webrtc', 'stable', 'fast'},
+STATES = {'quality': {'principal', 'leve'}, 'transport': {'mse', 'webrtc'},
+          'mode': {'mse', 'webrtc', 'stable', 'fast'},
           'pc': {'none', 'new', 'connecting', 'connected', 'disconnected', 'failed', 'closed'},
           'signal': {'none', 'stable', 'closed', 'have-local-offer', 'have-remote-offer'},
           'ice': {'none', 'new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'},
@@ -33,7 +34,8 @@ STATES = {'mode': {'mse', 'webrtc', 'stable', 'fast'},
 
 def classify_error(text):
     text = re.sub(r'\b(?:rtsp|rtsps|https?|wss?)://[^\s\"<>]+', '', str(text).lower())
-    for code, terms in (('authentication', ('401', 'unauthorized', 'authentication failed')),
+    for code, terms in (('denied', ('10013', 'permission denied', 'forbidden by its access permissions')),
+                        ('authentication', ('401', 'unauthorized', 'authentication failed')),
                         ('path', ('404', 'not found')), ('refused', ('refused',)),
                         ('timeout', ('timeout', 'timed out')), ('unreachable', ('no route', 'unreachable')),
                         ('codec', ('codec', 'unsupported', 'not supported'))):
@@ -51,6 +53,9 @@ def metrics(raw):
         value = raw.get(key)
         if type(value) in (int, float) and 0 <= value <= 1e15 and math.isfinite(value):
             result[key] = value
+    for key, limit in (('width', 16384), ('height', 16384), ('first_frame_ms', 86400000)):
+        if type(raw.get(key)) is int and 0 <= raw[key] <= limit:
+            result[key] = raw[key]
     for key in ('paused', 'online'):
         if type(raw.get(key)) is bool:
             result[key] = raw[key]
@@ -98,14 +103,14 @@ class SessionLogs:
         payload = (json.dumps({'timestamp': utc(), **record}, ensure_ascii=False, allow_nan=False) + '\n').encode()
         if len(payload) > min(8192, self.max_bytes):
             return
-        fd = os.open(self.root / '.write.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = open_private(self.root / '.write.lock', os.O_WRONLY | os.O_CREAT)
         with os.fdopen(fd, 'wb') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock_file(lock)
             if path.is_symlink():
                 raise OSError('Invalid diagnostic file.')
             if path.exists() and path.stat().st_size + len(payload) > self.max_bytes:
                 os.replace(path, path.with_suffix('.1.jsonl'))
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            fd = open_private(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
             with os.fdopen(fd, 'ab') as stream:
                 stream.write(payload)
             path.chmod(0o600)
@@ -156,7 +161,7 @@ class SessionLogs:
             now = time.monotonic()
             # One healthy snapshot per 30s per tab, plus immediate state changes and failures.
             cleaned = metrics(data)
-            signature = tuple(cleaned.get(k) for k in ('ready', 'paused', 'ws', 'pc', 'code'))
+            signature = (attempt_id,) + tuple(cleaned.get(k) for k in ('ready', 'paused', 'ws', 'pc', 'code'))
             previous = self.last_sample.get(sid)
             if sample and previous and now - previous[0] < 30 and signature == previous[1]:
                 return True

@@ -19,6 +19,9 @@ class ExportError(ValueError):
 
 
 def export_tools():
+    if os.name == 'nt':
+        tools = [Path(__file__).resolve().parent/'media-tools'/name for name in ('ffmpeg.exe', 'ffprobe.exe')]
+        return tuple(map(str, tools)) if all(p.is_file() for p in tools) else None
     ffmpeg, ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
     if ffmpeg and ffprobe:
         return ffmpeg, ffprobe
@@ -66,7 +69,8 @@ def run_tool(args, cancelled, timeout, *, capture=False):
     deadline = time.monotonic() + timeout
     with subprocess.Popen(args, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL) as process:
+                          stderr=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
         try:
             while not cancelled() and time.monotonic() < deadline:
                 try:

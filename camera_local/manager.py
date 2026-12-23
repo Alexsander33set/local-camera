@@ -94,8 +94,12 @@ class Manager:
                 camera['yoosee_paired'] = camera['spotlight_paired']
                 camera['sd_export_available'] = camera['yoosee_paired'] and export_available
                 camera['talk_available'] = camera['yoosee_paired'] and audio_available()
-            networks = discovery.interfaces()
-            config.update(revision=self.revision, networks=networks, discovery_interface=self.discovery_interface(networks),
+            try:
+                networks = discovery.interfaces()
+            except (OSError, ValueError):
+                networks = []
+                config['network_error'] = 'Não foi possível listar as redes. Confira as permissões e tente novamente ou informe o IP manualmente.'
+            config.update(revision=self.revision, networks=networks, discovery_interface=self.discovery_interface(networks) if networks else '',
                           discovered=list(self.results.values()) if time.monotonic() - self.scan_time <= 120 else [],
                           discovery_error=self.scan_error)
             return config
