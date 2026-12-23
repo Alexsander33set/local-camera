@@ -1,6 +1,6 @@
 # Câmera local
 
-**Suas câmeras IP no navegador do Linux.** Assista ao vivo, encontre uma gravação e salve só o trecho que importa. Tudo pela sua rede local, sem precisar abrir o aplicativo do fabricante no dia a dia.
+**Suas câmeras IP no navegador, no Linux e no Windows.** Assista ao vivo, encontre uma gravação e salve só o trecho que importa. Tudo pela sua rede local, sem precisar abrir o aplicativo do fabricante no dia a dia.
 
 [Guia de uso](docs/guia.md) · [Compatibilidade](docs/guia.md#requisitos-e-compatibilidade) · [Segurança](SECURITY.md) · [Licença MIT](LICENSE)
 
@@ -12,7 +12,11 @@
 
 A visualização requer RTSP habilitado. Cartão SD, movimento, luz e interfone dependem do modelo. Alguns recursos exigem vínculo local com a Yoosee. O interfone é experimental.
 
-## Instale no Linux
+## Windows x64 · Beta
+
+Execute o instalador `CameraLocal-…-Setup-x64.exe` e abra **Câmera local** pelo menu Iniciar. [Instalação e primeiros passos](docs/guia.md#windows-x64).
+
+## Linux
 
 Use Ubuntu 22.04+, Debian 12+ ou Zorin OS 17+ com Git. O instalador prepara as dependências, incluindo Python 3.10 ou superior.
 
