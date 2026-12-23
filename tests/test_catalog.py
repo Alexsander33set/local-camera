@@ -435,10 +435,22 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class WindowsDiscoveryTests(unittest.TestCase):
+    def test_native_windows_table_excludes_inactive_addresses(self):
+        import struct
+        import socket
+        data = struct.pack('<I', 4) + b''.join(
+            struct.pack('<4sI4sIIHH', socket.inet_aton('192.168.50.2'), 7,
+                        socket.inet_aton('255.255.255.0'), 1, 65535, 0, flags)
+            for flags in (5, 8, 64, 128))
+        self.assertEqual(discovery.parse_windows_addresses(data), [(7, '192.168.50.2', '255.255.255.0')])
+        with self.assertRaises(ValueError):
+            discovery.parse_windows_addresses(data[:-1])
+
     @patch('discovery.os.name', 'nt')
+    @patch('discovery.windows_addresses')
     @patch('discovery.windows_rows')
-    def test_only_private_ipv4_and_valid_neighbors(self, query):
-        query.return_value = [{'InterfaceIndex': 7, 'IPAddress': address, 'Mask': '255.255.255.0'}
+    def test_only_private_ipv4_and_valid_neighbors(self, query, addresses):
+        addresses.return_value = [(7, address, '255.255.255.0')
                               for address in ['192.168.50.2', '127.0.0.1', '169.254.1.1', '8.8.8.8']]
         self.assertEqual(discovery.interfaces(), [
             {'name':'if7', 'address':'192.168.50.2', 'network':'192.168.50.0/24'}])

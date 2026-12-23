@@ -25,11 +25,13 @@ Var StartupStatus
 !include "FileFunc.nsh"
 !macro Stop
   IfFileExists "$INSTDIR\app\abrir-camera" 0 done
+  ClearErrors
   ExecWait '"$INSTDIR\app\pythonw.exe" "$INSTDIR\app\abrir-camera" --stop' $0
   IfErrors failed
   StrCmp $0 "0" done
   failed:
     MessageBox MB_OK "Não foi possível encerrar o Câmera local. Reinicie o Windows e tente novamente." /SD IDOK
+    SetErrorLevel 10
     Abort
   done:
 !macroend

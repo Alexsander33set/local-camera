@@ -39,7 +39,7 @@ run(app/'python.exe', '-c', '''
 from yoosee_audio import AmrEncoder
 from sd_export import export_tools, encode_range, probe
 from platform_io import open_private
-from discovery import WINDOWS_ADDRESSES, interfaces, windows_rows
+from discovery import windows_addresses, interfaces
 import os
 from session_logs import SessionLogs
 from pathlib import Path
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with os.fdopen(open_private(output, os.O_RDONLY),'rb') as stream:
         output.unlink()
         assert stream.read(8)[4:8] == b'ftyp'
-assert windows_rows(WINDOWS_ADDRESSES), 'Windows did not return any active IPv4 addresses'
+assert windows_addresses(), 'Windows did not return any active IPv4 addresses'
 interfaces()
 encoder = AmrEncoder()
 assert len(encoder.encode([0]*160)) == 32

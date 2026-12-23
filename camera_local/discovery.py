@@ -58,34 +58,38 @@ def reachable_macs(interface):
         return {}
 
 
-# Avoid loading the NetTCPIP cmdlet and its CIM provider on every catalog refresh.
-WINDOWS_ADDRESSES = """
-foreach ($adapter in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-    if ($adapter.OperationalStatus -ne 'Up' -or !$adapter.Supports('IPv4')) { continue }
-    $properties = $adapter.GetIPProperties()
-    $index = $properties.GetIPv4Properties().Index
-    foreach ($ip in $properties.UnicastAddresses) {
-        if ($ip.Address.AddressFamily -eq 'InterNetwork' -and $ip.DuplicateAddressDetectionState -eq 'Preferred') {
-            [pscustomobject]@{InterfaceIndex=$index; IPAddress=$ip.Address.ToString(); Mask=$ip.IPv4Mask.ToString()}
-        }
-    }
-}
-"""
+def windows_addresses():
+    import ctypes
+    get_table = ctypes.WinDLL('iphlpapi').GetIpAddrTable
+    size = ctypes.c_uint32(4096)
+    for _ in range(3):
+        table = ctypes.create_string_buffer(size.value)
+        status = get_table(table, ctypes.byref(size), False)
+        if status != 122:  # ERROR_INSUFFICIENT_BUFFER
+            break
+    if status:
+        raise ctypes.WinError(status)
+    return parse_windows_addresses(table)
+
+
+def parse_windows_addresses(table):
+    # MIB_IPADDRTABLE starts with a DWORD count. IPv4 bytes stay in network order.
+    count, = struct.unpack_from('<I', table)
+    row = struct.Struct('<4sI4s10xH')
+    if count * row.size > len(table) - 4:
+        raise ValueError('Dados de rede inválidos.')
+    return [(index, socket.inet_ntoa(address), socket.inet_ntoa(mask))
+            for address, index, mask, flags in row.iter_unpack(memoryview(table)[4:4 + count * row.size])
+            if not flags & (0x08 | 0x40 | 0x80)]  # disconnected, deleted or transient
 
 
 def interfaces():
     result = []
     if os.name == 'nt':
-        rows = windows_rows(WINDOWS_ADDRESSES)
-        if rows is None:
-            raise ValueError('Não foi possível listar as redes. Confira as permissões do aplicativo e tente novamente.')
-        for row in rows:
-            if type(row.get('InterfaceIndex')) is not int or not isinstance(row.get('IPAddress'), str) or not isinstance(row.get('Mask'), str):
-                raise ValueError('Dados de rede inválidos.')
-            address = str(ipaddress.IPv4Address(row['IPAddress']))
-            network = ipaddress.ip_network(f"{address}/{row['Mask']}", strict=False)
+        for index, address, mask in windows_addresses():
+            network = ipaddress.ip_network(f'{address}/{mask}', strict=False)
             if any(network.subnet_of(n) for n in PRIVATE):
-                result.append({'name': f"if{row['InterfaceIndex']}", 'address': address, 'network': str(network)})
+                result.append({'name': f'if{index}', 'address': address, 'network': str(network)})
         return result
     import fcntl
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
