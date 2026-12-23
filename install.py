@@ -64,6 +64,10 @@ def stage_runtime(stage, config, *, windows=False):
         target = stage/relative
         target.parent.mkdir(parents=True, exist_ok=True)
         text = source.read_text()
+        if windows and ('__PANEL_ORIGIN__' in text or '__VIDEO_ORIGIN__' in text):
+            template = stage/'templates'/relative
+            template.parent.mkdir(parents=True, exist_ok=True)
+            template.write_text(text.replace('__ASSET_VERSION__', origins['__ASSET_VERSION__']), encoding='utf-8')
         for marker, value in origins.items():
             text = text.replace(marker, value)
         if not windows and relative == 'abrir-camera':

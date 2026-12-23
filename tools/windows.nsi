@@ -11,18 +11,18 @@ SetCompressor zlib
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
+Var StartupStatus
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenPanel
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir Câmera local agora"
+!define MUI_FINISHPAGE_TEXT "$StartupStatus$\r$\n$\r$\nFechar a aba mantém os serviços ativos. Para parar, use Encerrar Câmera local no menu Iniciar."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-Function .onInit
-  ${IfNot} ${RunningX64}
-    MessageBox MB_OK "Use o Windows de 64 bits."
-    Abort
-  ${EndIf}
-FunctionEnd
-
+!include "Sections.nsh"
+!include "FileFunc.nsh"
 !macro Stop
   IfFileExists "$INSTDIR\app\abrir-camera" 0 done
   ExecWait '"$INSTDIR\app\pythonw.exe" "$INSTDIR\app\abrir-camera" --stop' $0
@@ -51,6 +51,35 @@ SectionEnd
 Section /o "Iniciar serviços ao entrar no Windows" Startup
   CreateShortcut "$SMSTARTUP\Câmera local.lnk" "$INSTDIR\app\pythonw.exe" '"$INSTDIR\app\abrir-camera" --serve-only'
 SectionEnd
+
+Section
+  ${If} ${SectionIsSelected} ${Startup}
+    StrCpy $StartupStatus "Os serviços iniciarão ao entrar no Windows."
+  ${Else}
+    Delete "$SMSTARTUP\Câmera local.lnk"
+    StrCpy $StartupStatus "Os serviços iniciarão ao abrir o aplicativo."
+  ${EndIf}
+SectionEnd
+
+Function OpenPanel
+  Exec '"$INSTDIR\app\pythonw.exe" "$INSTDIR\app\abrir-camera"'
+FunctionEnd
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK "Use o Windows de 64 bits."
+    Abort
+  ${EndIf}
+  ${GetParameters} $0
+  ${GetOptions} $0 "/AUTOSTART=" $1
+  ${If} $1 == "1"
+    !insertmacro SelectSection ${Startup}
+  ${ElseIf} $1 == "0"
+    !insertmacro UnselectSection ${Startup}
+  ${ElseIf} ${FileExists} "$SMSTARTUP\Câmera local.lnk"
+    !insertmacro SelectSection ${Startup}
+  ${EndIf}
+FunctionEnd
 
 Section "Uninstall"
   !insertmacro Stop

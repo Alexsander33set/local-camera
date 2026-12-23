@@ -110,6 +110,9 @@ def launch():
             from catalog import empty
             write(BASE/'settings.json', empty())
         CONFIG = read()
+        if WINDOWS:
+            from stream_config import render_windows_assets
+            render_windows_assets(CONFIG, BASE)
         write_go2rtc(CONFIG, BASE)
         URL = f"http://127.0.0.1:{CONFIG['panel_port']}/"
         if '--restart-video' in sys.argv:

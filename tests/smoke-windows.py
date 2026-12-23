@@ -26,6 +26,13 @@ def request(path, data=None, token='', port=1985):
 
 
 run(setup, '/S')
+programs = Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs'
+startup = programs/'Startup/Câmera local.lnk'
+for name in ('Câmera local', 'Encerrar Câmera local'):
+    assert (programs/'Câmera local'/(name+'.lnk')).is_file()
+assert not startup.exists()
+run(setup, '/S', '/AUTOSTART=1')
+assert startup.is_file()
 launcher = [app/'python.exe', app/'abrir-camera']
 assert not (app/'settings.json').exists()
 run(app/'python.exe', '-c', '''
@@ -70,10 +77,21 @@ try:
     assert not reply['warning'] and 'fixture-only' not in str(reply)
     assert reply['camera_id'] in json.loads(request('api/streams',port=1984))
     run(setup, '/S')
+    assert startup.is_file()
+    run(setup, '/S', '/AUTOSTART=0')
+    assert not startup.exists()
+    config = json.loads((app/'settings.json').read_text(encoding='utf8'))
+    config.update(panel_port=21985, video_port=21984, webrtc_port=28555)
+    (app/'settings.json').write_text(json.dumps(config))
     run(*launcher, '--serve-only')
     assert json.loads((app/'settings.json').read_text(encoding='utf8'))['cameras'][0]['name']=='Câmera teste'
     assert (app/'logs/services/video.jsonl').exists()
+    assert b'http://127.0.0.1:21984' in request('app.js', port=21985)
+    assert b'http://127.0.0.1:21985' in request('player.js', port=21984)
+    assert b'http://127.0.0.1:21985' in request('', port=21984)
 finally:
     run(*launcher, '--stop')
 run(root/'Desinstalar.exe', '/S', '_?=' + str(root))
 assert not (app/'python.exe').exists() and (app/'settings.json').exists()
+
+assert not (programs/'Câmera local').exists() and not startup.exists()
